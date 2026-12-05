@@ -102,6 +102,7 @@ namespace Twui
         private string _injectScript;
         private bool _settingsOpen;
         private SettingsForm _settingsForm;
+        private AboutForm _aboutForm;
 
         public MainForm()
         {
@@ -169,6 +170,13 @@ namespace Twui
             settingsItem.DropDownItems.Add(
                 new ToolStripSeparator());
             settingsItem.DropDownItems.Add(reloadItem);
+            settingsItem.DropDownItems.Add(
+                new ToolStripSeparator());
+            var aboutItem = new ToolStripMenuItem(
+                "バージョン情報");
+            aboutItem.ForeColor = Color.White;
+            aboutItem.Click += (s, e) => OpenAbout();
+            settingsItem.DropDownItems.Add(aboutItem);
             _menu.Items.Add(settingsItem);
             Controls.Add(_menu);
             MainMenuStrip = _menu;
@@ -373,10 +381,10 @@ namespace Twui
 
         private void ReportUpdateStatus(string text)
         {
-            if (_settingsForm != null &&
-                _settingsForm.Visible)
+            if (_aboutForm != null &&
+                _aboutForm.Visible)
             {
-                _settingsForm.SetUpdateStatus(text);
+                _aboutForm.SetUpdateStatus(text);
             }
         }
 
@@ -452,9 +460,9 @@ namespace Twui
                     "新しいバージョンがあります: " +
                     "vbeta-" + latest);
                 var owner = (Form)(
-                    _settingsForm != null &&
-                    _settingsForm.Visible
-                        ? (object)_settingsForm
+                    _aboutForm != null &&
+                    _aboutForm.Visible
+                        ? (object)_aboutForm
                         : this);
                 var answer = MessageBox.Show(
                     owner,
@@ -505,6 +513,18 @@ namespace Twui
             }
         }
 
+        private void OpenAbout()
+        {
+            if (_aboutForm == null)
+            {
+                _aboutForm = new AboutForm();
+                _aboutForm.CheckUpdate =
+                    () => { _ = CheckForUpdateAsync(true); };
+            }
+            if (_aboutForm.Visible) return;
+            _aboutForm.ShowDialog(this);
+        }
+
         private async void OpenSettings()
         {
             if (_settingsOpen || _web.CoreWebView2 == null)
@@ -528,8 +548,6 @@ namespace Twui
                 // collect when it closes.
                 _settingsForm.ApplyConfig =
                     json => PostConfigLive(json);
-                _settingsForm.CheckUpdate =
-                    () => { _ = CheckForUpdateAsync(true); };
                 _settingsForm.ShowDialog(this);
             }
             catch (Exception ex)
