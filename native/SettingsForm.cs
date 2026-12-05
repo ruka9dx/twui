@@ -562,6 +562,21 @@ namespace Twui
         // {"settings": {...}} and/or {"enabled": bool}.
         public Action<string> ApplyConfig;
 
+        // Set by the host: run an update check (the
+        // credit card's button). Results come back
+        // through SetUpdateStatus and dialogs.
+        public Action CheckUpdate;
+        private Panel _credit;
+        private Label _updateStatus;
+
+        public void SetUpdateStatus(string text)
+        {
+            if (_updateStatus != null)
+            {
+                _updateStatus.Text = text;
+            }
+        }
+
         // True while SetConfig/Import push values into
         // the editors, so programmatic changes do not
         // bounce back to the page as user edits.
@@ -720,6 +735,7 @@ namespace Twui
             {
                 AddGroup(g, byKey, selectLabels);
             }
+            BuildCredit();
             LayoutAll();
             ResumeLayout(true);
 
@@ -834,6 +850,99 @@ namespace Twui
         // --------------------------------------------------
         // construction
         // --------------------------------------------------
+        // Credit / about card at the bottom of the
+        // list: version, credits, and the update check.
+        private void BuildCredit()
+        {
+            var muted = Color.FromArgb(165, 165, 175);
+            _credit = new Panel
+            {
+                BackColor = Card,
+                Height = 140,
+            };
+            int version = typeof(SettingsForm)
+                .Assembly.GetName().Version.Build;
+            var title = new Label
+            {
+                Text = "twui vbeta-" + version,
+                Font = new Font(Font, FontStyle.Bold),
+                ForeColor = Color.White,
+                AutoSize = true,
+                Location = new Point(14, 10),
+                BackColor = Color.Transparent,
+            };
+            _credit.Controls.Add(title);
+            var dev = new Label
+            {
+                Text = "開発: ruka9dx",
+                ForeColor = muted,
+                AutoSize = true,
+                Location = new Point(14, 36),
+                BackColor = Color.Transparent,
+            };
+            _credit.Controls.Add(dev);
+            var wv2 = new Label
+            {
+                Text = "Powered by Microsoft Edge WebView2",
+                ForeColor = muted,
+                AutoSize = true,
+                Location = new Point(280, 36),
+                BackColor = Color.Transparent,
+            };
+            _credit.Controls.Add(wv2);
+            var cpt = new Label
+            {
+                Text = "Control Panel for Twitter " +
+                    "v4.99.7 © insin (MIT License)",
+                ForeColor = muted,
+                AutoSize = true,
+                Location = new Point(14, 58),
+                BackColor = Color.Transparent,
+            };
+            _credit.Controls.Add(cpt);
+            var link = new LinkLabel
+            {
+                Text = "github.com/insin/" +
+                    "control-panel-for-twitter",
+                AutoSize = true,
+                Location = new Point(14, 78),
+                BackColor = Color.Transparent,
+                LinkColor = Accent,
+                ActiveLinkColor = Accent,
+                VisitedLinkColor = Accent,
+            };
+            link.LinkClicked += (s, e) =>
+            {
+                try
+                {
+                    System.Diagnostics.Process.Start(
+                        "https://github.com/insin/" +
+                        "control-panel-for-twitter");
+                }
+                catch { /* best-effort */ }
+            };
+            _credit.Controls.Add(link);
+            var btn = MakeButton(
+                "アップデートを確認", 150, false);
+            btn.Location = new Point(14, 102);
+            btn.Click += (s, e) =>
+            {
+                SetUpdateStatus("確認中…");
+                if (CheckUpdate != null) CheckUpdate();
+            };
+            _credit.Controls.Add(btn);
+            _updateStatus = new Label
+            {
+                Text = "",
+                ForeColor = muted,
+                AutoSize = true,
+                Location = new Point(176, 108),
+                BackColor = Color.Transparent,
+            };
+            _credit.Controls.Add(_updateStatus);
+            _container.Controls.Add(_credit);
+        }
+
         private static Button MakeButton(
             string text, int w, bool accent)
         {
@@ -1164,6 +1273,17 @@ namespace Twui
                         6, y, width - 12, ry + 2);
                     SetRegion(group.Body, 0, 0, 10, 10);
                     y += ry + 12;
+                }
+            }
+            if (_credit != null)
+            {
+                _credit.Visible = !searching;
+                if (!searching)
+                {
+                    _credit.SetBounds(
+                        6, y, width - 12, _credit.Height);
+                    SetRegion(_credit, 10, 10, 10, 10);
+                    y += _credit.Height + 12;
                 }
             }
             _container.Height = y + 6;

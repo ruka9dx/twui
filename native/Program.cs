@@ -13,7 +13,9 @@
 //   CPT's config in the page's localStorage, seeded from
 //   cpt-settings.json next to the exe.
 using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.IO.Compression;
@@ -41,6 +43,10 @@ namespace Twui
         [STAThread]
         private static void Main()
         {
+            // GitHub's API requires TLS 1.2+; make it
+            // explicit rather than relying on defaults.
+            ServicePointManager.SecurityProtocol |=
+                SecurityProtocolType.Tls12;
             // Package layout: only the exe, its config,
             // the README and the config folder sit at
             // the top level; the managed dependencies
@@ -342,6 +348,163 @@ namespace Twui
             }
         }
 
+        // --------------------------------------------------
+        // updates (GitHub Releases of ruka9dx/twui;
+        // releases are tagged vbeta-N and carry the
+        // twui-setup-vbeta-N.exe installer as an asset)
+        // --------------------------------------------------
+        private bool _updateChecking;
+
+        internal static int CurrentBeta()
+        {
+            return typeof(Program).Assembly
+                .GetName().Version.Build;
+        }
+
+        private static int ParseBeta(string tag)
+        {
+            if (string.IsNullOrEmpty(tag)) return -1;
+            int i = tag.Length;
+            while (i > 0 && char.IsDigit(tag[i - 1])) i--;
+            int n;
+            return int.TryParse(
+                tag.Substring(i), out n) ? n : -1;
+        }
+
+        private void ReportUpdateStatus(string text)
+        {
+            if (_settingsForm != null &&
+                _settingsForm.Visible)
+            {
+                _settingsForm.SetUpdateStatus(text);
+            }
+        }
+
+        private async Task CheckForUpdateAsync(bool manual)
+        {
+            if (_updateChecking) return;
+            _updateChecking = true;
+            try
+            {
+                string tag = null;
+                string url = null;
+                using (var http = new HttpClient())
+                {
+                    http.DefaultRequestHeaders.UserAgent
+                        .ParseAdd("twui-update-check");
+                    http.Timeout =
+                        TimeSpan.FromSeconds(15);
+                    var json = await http.GetStringAsync(
+                        "https://api.github.com/repos/" +
+                        "ruka9dx/twui/releases/latest");
+                    var root = new JavaScriptSerializer()
+                        .Deserialize<
+                            Dictionary<string, object>>(
+                            json);
+                    tag = root["tag_name"] as string;
+                    var assets = root.ContainsKey("assets")
+                        ? root["assets"] as ArrayList
+                        : null;
+                    if (assets != null)
+                    {
+                        foreach (var a in assets)
+                        {
+                            var d = a as
+                                Dictionary<string, object>;
+                            if (d == null) continue;
+                            var name =
+                                d["name"] as string;
+                            if (name != null &&
+                                name.StartsWith(
+                                    "twui-setup-") &&
+                                name.EndsWith(".exe"))
+                            {
+                                url = d[
+                                    "browser_download_url"]
+                                    as string;
+                                break;
+                            }
+                        }
+                    }
+                }
+                int latest = ParseBeta(tag);
+                if (latest < 0)
+                {
+                    if (manual)
+                    {
+                        ReportUpdateStatus(
+                            "最新のリリースが" +
+                            "見つかりませんでした");
+                    }
+                    return;
+                }
+                if (latest <= CurrentBeta())
+                {
+                    if (manual)
+                    {
+                        ReportUpdateStatus(
+                            "最新版です (vbeta-" +
+                            CurrentBeta() + ")");
+                    }
+                    return;
+                }
+                ReportUpdateStatus(
+                    "新しいバージョンがあります: " +
+                    "vbeta-" + latest);
+                var owner = (Form)(
+                    _settingsForm != null &&
+                    _settingsForm.Visible
+                        ? (object)_settingsForm
+                        : this);
+                var answer = MessageBox.Show(
+                    owner,
+                    "twui vbeta-" + latest +
+                    " が公開されています。\n" +
+                    "ダウンロードしてインストール" +
+                    "しますか？（twui は終了します）",
+                    "アップデート",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Information);
+                if (answer != DialogResult.Yes ||
+                    url == null)
+                {
+                    return;
+                }
+                ReportUpdateStatus("ダウンロード中…");
+                var path = Path.Combine(
+                    Path.GetTempPath(),
+                    "twui-setup-vbeta-" + latest +
+                    ".exe");
+                using (var http = new HttpClient())
+                {
+                    http.DefaultRequestHeaders.UserAgent
+                        .ParseAdd("twui-update-check");
+                    http.Timeout =
+                        TimeSpan.FromMinutes(5);
+                    var bytes = await
+                        http.GetByteArrayAsync(url);
+                    File.WriteAllBytes(path, bytes);
+                }
+                Log("native: update downloaded: " + path);
+                Process.Start(path);
+                Application.Exit();
+            }
+            catch (Exception ex)
+            {
+                Log("native: update check failed: " +
+                    ex.Message);
+                if (manual)
+                {
+                    ReportUpdateStatus(
+                        "確認できませんでした");
+                }
+            }
+            finally
+            {
+                _updateChecking = false;
+            }
+        }
+
         private async void OpenSettings()
         {
             if (_settingsOpen || _web.CoreWebView2 == null)
@@ -365,6 +528,8 @@ namespace Twui
                 // collect when it closes.
                 _settingsForm.ApplyConfig =
                     json => PostConfigLive(json);
+                _settingsForm.CheckUpdate =
+                    () => { _ = CheckForUpdateAsync(true); };
                 _settingsForm.ShowDialog(this);
             }
             catch (Exception ex)
@@ -450,6 +615,10 @@ namespace Twui
             await Task.Delay(900);
             _web.Visible = true;
             Log("native: revealed");
+            // One silent update check per launch; it
+            // only speaks up when a newer release
+            // exists. (RevealSoon runs once.)
+            _ = CheckForUpdateAsync(false);
             // Prebuild the settings dialog in the
             // background of the UI thread so opening it
             // later is instant (building 119 rows on
