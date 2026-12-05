@@ -1,0 +1,51 @@
+# twui
+
+X（旧Twitter）をブラウザなしで軽く見るための、Windows向けの小さなクライアント。
+
+中身は C#（WinForms / .NET Framework 4.8）+ WebView2 で、x.com を表示しながら [Control Panel for Twitter](https://github.com/insin/control-panel-for-twitter) v4.99.7 を注入して、ブラウザで使っているのと同じ見た目と設定で使えるようにしている。
+
+## 特徴
+
+- 起動は単一の `twui.exe`。ログイン状態とCPT設定は `%LOCALAPPDATA%\twui` のプロファイルに保持される
+- CPTの設定ダイアログを内蔵（公式オプションページ風、119項目・日本語ラベル）
+  - 変更は即時反映（ライブ適用）。OKボタンなし
+  - 公式形式JSONのインポート／エクスポート対応（変更した項目だけを書き出す公式準拠の形式）
+  - グループの折りたたみ、検索、サブオプションの連動表示
+- 外部リンクは標準ブラウザで開く
+- ウィンドウはCPT設定の読み込みと適用が終わってから表示される
+
+## インストール
+
+`twui-setup-vbeta-25.exe`（インストーラー）を実行するか、zip版を展開して `twui.exe` を起動する。
+
+- 対応環境： Windows 11（.NET Framework 4.8 と WebView2 ランタイムが標準で入っている）
+- インストーラーは管理者権限不要で、`%LOCALAPPDATA%\Programs\twui` に入る
+
+## ビルド
+
+```powershell
+dotnet build native\twui.csproj -c Release
+```
+
+出力は `native\bin\Release\net48\win-x64\`。配布レイアウト（exe等を上位、DLLとソースを `system\` フォルダへ）は `native\README-native.md` を参照。
+
+インストーラーは NSIS で作る。配布レイアウトを `dist\` にステージしてから：
+
+```powershell
+makensis installer\twui.nsi
+```
+
+## リポジトリ構成
+
+- `native/` — 現在の実装（C#）。`assets/` のJS（bridge/clean/extra）と `settings-meta.json` が実行時に埋め込まれる
+- `installer/` — NSISスクリプト
+- `archive/python/` — 引退したPython版（pywebview + TUI）。参考用に残してあるだけで、もう保守しない
+- `cpt-settings.example.json` — 初期設定シードの形式サンプル。実ファイル `cpt-settings.json` は個人設定なのでリポジトリには含めない
+
+## バージョン表記
+
+ネイティブ版は当面 `vbeta-（更新した回数）` 形式。v1.0 はまだ付けない。
+
+## ライセンス
+
+個人用。Control Panel for Twitter は MIT ライセンスの別プロジェクトで、このリポジトリにはそのスクリプト自体は含めず、初回起動時に公式リリースから取得してキャッシュする方式にしている。

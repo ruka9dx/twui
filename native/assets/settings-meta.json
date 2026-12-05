@@ -1,0 +1,1492 @@
+{
+ "groups": [
+  {
+   "title": "ホームタイムライン",
+   "items": [
+    {
+     "key": "defaultToFollowing",
+     "indent": 0
+    },
+    {
+     "key": "hideForYouTimeline",
+     "indent": 1
+    },
+    {
+     "key": "defaultFollowingToRecent",
+     "indent": 0
+    },
+    {
+     "key": "hideFollowingMenu",
+     "indent": 1
+    },
+    {
+     "key": "hideManageTimelines",
+     "indent": 0
+    },
+    {
+     "key": "retweets",
+     "indent": 0
+    },
+    {
+     "key": "quoteTweets",
+     "indent": 0
+    },
+    {
+     "key": "hideSeeNewTweets",
+     "indent": 0
+    },
+    {
+     "key": "hideLiveBroadcastBar",
+     "indent": 0
+    },
+    {
+     "key": "hideTimelineTweetBox",
+     "indent": 0
+    }
+   ]
+  },
+  {
+   "title": "Xの機能",
+   "items": [
+    {
+     "key": "hidePremiumUpsells",
+     "indent": 0
+    },
+    {
+     "key": "premiumBlueChecks",
+     "indent": 0
+    },
+    {
+     "key": "hidePremiumReplies",
+     "indent": 0
+    },
+    {
+     "key": "showPremiumReplyFollowing",
+     "indent": 1
+    },
+    {
+     "key": "showPremiumReplyFollowedBy",
+     "indent": 1
+    },
+    {
+     "key": "showPremiumReplyBusiness",
+     "indent": 1
+    },
+    {
+     "key": "showPremiumReplyGovernment",
+     "indent": 1
+    },
+    {
+     "key": "showPremiumReplyFollowersCount",
+     "indent": 1
+    },
+    {
+     "key": "showPremiumReplyFollowersCountAmount",
+     "indent": 2
+    },
+    {
+     "key": "hideCalls",
+     "indent": 0
+    },
+    {
+     "key": "hideGrok",
+     "indent": 0
+    },
+    {
+     "key": "hideJobs",
+     "indent": 0
+    },
+    {
+     "key": "hideMoney",
+     "indent": 0
+    },
+    {
+     "key": "hideSubscriptions",
+     "indent": 0
+    },
+    {
+     "key": "hideVerifiedTabs",
+     "indent": 0
+    },
+    {
+     "key": "hideEditImage",
+     "indent": 0
+    },
+    {
+     "key": "disableUsSportFeatures",
+     "indent": 0
+    }
+   ]
+  },
+  {
+   "title": "外観",
+   "items": [
+    {
+     "key": "revertXBranding",
+     "indent": 0
+    },
+    {
+     "key": "uninvertFollowButtons",
+     "indent": 0
+    },
+    {
+     "key": "themeFollowButtons",
+     "indent": 1
+    },
+    {
+     "key": "restoreLinkHeadlines",
+     "indent": 0
+    },
+    {
+     "key": "fontSize",
+     "indent": 0
+    },
+    {
+     "key": "lightModeTheme",
+     "indent": 0
+    },
+    {
+     "key": "darkModeTheme",
+     "indent": 0
+    },
+    {
+     "key": "removeSidebarPanelGradients",
+     "indent": 0
+    },
+    {
+     "key": "fullWidthContent",
+     "indent": 0
+    },
+    {
+     "key": "fullWidthMedia",
+     "indent": 1
+    },
+    {
+     "key": "dontUseChirpFont",
+     "indent": 0
+    },
+    {
+     "key": "disableTweetTextFormatting",
+     "indent": 0
+    },
+    {
+     "key": "navBaseFontSize",
+     "indent": 0
+    },
+    {
+     "key": "navDensity",
+     "indent": 0
+    },
+    {
+     "key": "dropdownMenuFontWeight",
+     "indent": 0
+    },
+    {
+     "key": "revertProfileTabs",
+     "indent": 0
+    },
+    {
+     "key": "revertTwemoji",
+     "indent": 0
+    }
+   ]
+  },
+  {
+   "title": "タイムラインのコンテンツ",
+   "items": [
+    {
+     "key": "hideInlinePrompts",
+     "indent": 0
+    },
+    {
+     "key": "hideSuggestedContentTimeline",
+     "indent": 0
+    },
+    {
+     "key": "hideUnavailableQuoteTweets",
+     "indent": 0
+    },
+    {
+     "key": "hideAiTweets",
+     "indent": 0
+    },
+    {
+     "key": "hidePaidPartnerships",
+     "indent": 0
+    },
+    {
+     "key": "hideGrokTweets",
+     "indent": 0
+    },
+    {
+     "key": "hideListRetweets",
+     "indent": 0
+    },
+    {
+     "key": "hideProfileRetweets",
+     "indent": 0
+    },
+    {
+     "key": "mutableQuoteTweets",
+     "indent": 0
+    }
+   ]
+  },
+  {
+   "title": "ツイートページ",
+   "items": [
+    {
+     "key": "addFocusedTweetAccountLocation",
+     "indent": 0
+    },
+    {
+     "key": "restoreQuoteTweetsLink",
+     "indent": 0
+    },
+    {
+     "key": "restoreOtherInteractionLinks",
+     "indent": 0
+    },
+    {
+     "key": "hideSortRepliesMenu",
+     "indent": 0
+    },
+    {
+     "key": "hideDiscoverSuggestions",
+     "indent": 0
+    },
+    {
+     "key": "hideMoreFromThisAuthor",
+     "indent": 0
+    }
+   ]
+  },
+  {
+   "title": "ツイートの操作",
+   "items": [
+    {
+     "key": "hideBookmarkButton",
+     "indent": 0
+    },
+    {
+     "key": "showBookmarkButtonUnderFocusedTweets",
+     "indent": 1
+    },
+    {
+     "key": "hideShareTweetButton",
+     "indent": 0
+    },
+    {
+     "key": "cleanTweetLinks",
+     "indent": 0
+    },
+    {
+     "key": "fastBlock",
+     "indent": 0
+    }
+   ]
+  },
+  {
+   "title": "メディア",
+   "items": [
+    {
+     "key": "tweetMediaGrid",
+     "indent": 0
+    },
+    {
+     "key": "revertMediaCarousel",
+     "indent": 0
+    },
+    {
+     "key": "bypassMediaContextMenu",
+     "indent": 0
+    },
+    {
+     "key": "disableVideoLooping",
+     "indent": 0
+    },
+    {
+     "key": "preventNextVideoAutoplay",
+     "indent": 0
+    },
+    {
+     "key": "unblurSensitiveContent",
+     "indent": 0
+    },
+    {
+     "key": "bypassAgeVerification",
+     "indent": 0
+    }
+   ]
+  },
+  {
+   "title": "その他のページ",
+   "items": [
+    {
+     "key": "tweakQuoteTweetsPage",
+     "indent": 0
+    },
+    {
+     "key": "addUserHoverCardAccountLocation",
+     "indent": 0
+    },
+    {
+     "key": "hideSuggestedContentSearch",
+     "indent": 0
+    },
+    {
+     "key": "defaultToLatestSearch",
+     "indent": 0
+    },
+    {
+     "key": "hideExplorePageContents",
+     "indent": 0
+    }
+   ]
+  },
+  {
+   "title": "ナビゲーション項目を非表示",
+   "items": [
+    {
+     "key": "hideExploreNav",
+     "indent": 0
+    },
+    {
+     "key": "hideExploreNavWithSidebar",
+     "indent": 1
+    },
+    {
+     "key": "hideConnectNav",
+     "indent": 0
+    },
+    {
+     "key": "hideChatNav",
+     "indent": 0
+    },
+    {
+     "key": "hideChatDrawer",
+     "indent": 0
+    },
+    {
+     "key": "hideHistoryNav",
+     "indent": 0
+    },
+    {
+     "key": "hideListsNav",
+     "indent": 0
+    },
+    {
+     "key": "hideCommunitiesNav",
+     "indent": 0
+    },
+    {
+     "key": "hideCreatorStudioNav",
+     "indent": 0
+    },
+    {
+     "key": "hideBusinessNav",
+     "indent": 0
+    },
+    {
+     "key": "hideAdsNav",
+     "indent": 0
+    },
+    {
+     "key": "hideSpacesNav",
+     "indent": 0
+    },
+    {
+     "key": "hideAccountSwitcher",
+     "indent": 0
+    },
+    {
+     "key": "addAddMutedWordMenuItem",
+     "indent": 0
+    }
+   ]
+  },
+  {
+   "title": "「エンゲージメント」を減らす",
+   "items": [
+    {
+     "key": "hideViews",
+     "indent": 0
+    },
+    {
+     "key": "hideMetrics",
+     "indent": 0
+    },
+    {
+     "key": "hideReplyMetrics",
+     "indent": 2
+    },
+    {
+     "key": "hideRetweetMetrics",
+     "indent": 2
+    },
+    {
+     "key": "hideQuoteTweetMetrics",
+     "indent": 2
+    },
+    {
+     "key": "hideLikeMetrics",
+     "indent": 2
+    },
+    {
+     "key": "hideBookmarkMetrics",
+     "indent": 2
+    },
+    {
+     "key": "hideFollowingMetrics",
+     "indent": 2
+    },
+    {
+     "key": "hideProfileHeaderMetrics",
+     "indent": 2
+    },
+    {
+     "key": "hideNotificationLikes",
+     "indent": 0
+    },
+    {
+     "key": "hideNotificationRetweets",
+     "indent": 0
+    },
+    {
+     "key": "hideNotificationRecommendations",
+     "indent": 0
+    },
+    {
+     "key": "hideComposeTweet",
+     "indent": 0
+    },
+    {
+     "key": "hideViewActivityLinks",
+     "indent": 0
+    },
+    {
+     "key": "reducedInteractionMode",
+     "indent": 0
+    },
+    {
+     "key": "disableHomeTimeline",
+     "indent": 0
+    },
+    {
+     "key": "disabledHomeTimelineRedirect",
+     "indent": 1
+    }
+   ]
+  },
+  {
+   "title": "その他",
+   "items": [
+    {
+     "key": "customTheme",
+     "indent": 0
+    },
+    {
+     "key": "mutedWords",
+     "indent": 0
+    },
+    {
+     "key": "hideNotifications",
+     "indent": 0
+    },
+    {
+     "key": "sortReplies",
+     "indent": 0
+    },
+    {
+     "key": "hideLiveBroadcasts",
+     "indent": 0
+    },
+    {
+     "key": "hideSidebarContent",
+     "indent": 0
+    },
+    {
+     "key": "hideSuggestedFollows",
+     "indent": 0
+    },
+    {
+     "key": "hideTodaysNews",
+     "indent": 0
+    },
+    {
+     "key": "hideWhatsHappening",
+     "indent": 0
+    },
+    {
+     "key": "showRelevantPeople",
+     "indent": 0
+    },
+    {
+     "key": "customCss",
+     "indent": 0
+    },
+    {
+     "key": "enableCustomCss",
+     "indent": 0
+    }
+   ]
+  }
+ ],
+ "settings": [
+  {
+   "key": "customTheme",
+   "label": "カスタムテーマカラー",
+   "type": "text",
+   "default": "",
+   "multiline": true,
+   "theme": true
+  },
+  {
+   "key": "mutedWords",
+   "label": "どこでも単語をミュート",
+   "type": "text",
+   "default": "",
+   "multiline": true,
+   "theme": false
+  },
+  {
+   "key": "addAddMutedWordMenuItem",
+   "label": "ナビゲーションメニューに「ミュートするキーワードを追加」を追加",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "addFocusedTweetAccountLocation",
+   "label": "投稿者のアカウントの場所を表示",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "bypassAgeVerification",
+   "label": "年齢確認をバイパス",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "bypassMediaContextMenu",
+   "label": "ブラウザのコンテキストメニューを使用",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "cleanTweetLinks",
+   "label": "追跡情報なしでツイートのリンクをコピー",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "darkModeTheme",
+   "label": "ダークモードのテーマ",
+   "type": "enum",
+   "default": "lightsOut",
+   "options": [
+    "lightsOut",
+    "dim",
+    "monokaiExtended",
+    "gruvboxDarkSoft"
+   ],
+   "theme": true
+  },
+  {
+   "key": "defaultFollowingToRecent",
+   "label": "フォロー中をデフォルトで「最新」に並べ替え",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "defaultToFollowing",
+   "label": "デフォルトで「フォロー中」を使用",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "defaultToLatestSearch",
+   "label": "検索のデフォルトは「最新」タブ",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "disableHomeTimeline",
+   "label": "「ホーム」タイムラインを無効化",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "disableTweetTextFormatting",
+   "label": "ツイートの太字と斜体を無効にする",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "disableUsSportFeatures",
+   "label": "米国スポーツ機能を無効にする",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "disableVideoLooping",
+   "label": "動画のループ再生を無効にする",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "disabledHomeTimelineRedirect",
+   "label": "「ホーム」のリダイレクト先",
+   "type": "enum",
+   "default": "notifications",
+   "options": [
+    "notifications",
+    "messages"
+   ],
+   "theme": false
+  },
+  {
+   "key": "dontUseChirpFont",
+   "label": "Chirpフォントを使用しない",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "dropdownMenuFontWeight",
+   "label": "メニューの文字を通常の太さにする",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "fastBlock",
+   "label": "ブロックの確認をスキップ",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "fontSize",
+   "label": "フォントサイズ",
+   "type": "enum",
+   "default": "default",
+   "options": [
+    "xSmall",
+    "small",
+    "default",
+    "large",
+    "xLarge"
+   ],
+   "theme": false
+  },
+  {
+   "key": "hideAdsNav",
+   "label": "広告",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideAiTweets",
+   "label": "「AIで生成」ツイートを非表示",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideBookmarkButton",
+   "label": "ブックマークボタンを非表示",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideBookmarkMetrics",
+   "label": "ブックマーク",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideBusinessNav",
+   "label": "ビジネス",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideCalls",
+   "label": "通話を非表示にする",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideChatNav",
+   "label": "チャット",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideCommunitiesNav",
+   "label": "コミュニティ",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideComposeTweet",
+   "label": "メインのツイートボタンを非表示",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideConnectNav",
+   "label": "フォロー",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideCreatorStudioNav",
+   "label": "Creator Studio",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideDiscoverSuggestions",
+   "label": "「発見」の提案を非表示",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideEditImage",
+   "label": "「画像を編集」ボタンを非表示",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideExplorePageContents",
+   "label": "「話題を検索」を検索のみに使用",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideFollowingMenu",
+   "label": "フォロー中の「並べ替え」メニューを非表示",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideFollowingMetrics",
+   "label": "フォロー／フォロワー",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideForYouTimeline",
+   "label": "「おすすめ」を非表示",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideGrok",
+   "label": "Grok を非表示にする",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideGrokTweets",
+   "label": "Grokのツイートを非表示",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideHistoryNav",
+   "label": "履歴",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideInlinePrompts",
+   "label": "インラインプロンプトを非表示",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideJobs",
+   "label": "募集を非表示にする",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideLikeMetrics",
+   "label": "いいね件数",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideListRetweets",
+   "label": "リスト内のリツイートを非表示",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideListsNav",
+   "label": "リスト",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideManageTimelines",
+   "label": "「タイムラインを管理」ボタンを非表示",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideMetrics",
+   "label": "メトリクスを非表示",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideMoney",
+   "label": "Money を非表示にする",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideMoreFromThisAuthor",
+   "label": "「この作者の他の投稿」を非表示",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideNotificationLikes",
+   "label": "通知内の「いいね！」を非表示",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideNotificationRecommendations",
+   "label": "通知内のおすすめを非表示",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideNotificationRetweets",
+   "label": "通知内のリツイートを非表示",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideNotifications",
+   "label": "通知を非表示",
+   "type": "enum",
+   "default": "ignore",
+   "options": [
+    "ignore",
+    "badges",
+    "hide"
+   ],
+   "theme": false
+  },
+  {
+   "key": "hidePaidPartnerships",
+   "label": "有料パートナーシップのツイートを非表示",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hidePremiumReplies",
+   "label": "プレミアム ブルー チェックの返信を非表示にする",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hidePremiumUpsells",
+   "label": "プレミアムのアップセルを非表示にする",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideProfileHeaderMetrics",
+   "label": "プロフィールヘッダーのメトリクス",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideProfileRetweets",
+   "label": "ユーザープロフィールでのリツイートを非表示にする",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideQuoteTweetMetrics",
+   "label": "引用ツイート件数",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideReplyMetrics",
+   "label": "返信件数",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideRetweetMetrics",
+   "label": "リツイート件数",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideSeeNewTweets",
+   "label": "新着ツイートのポップアップを非表示",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideShareTweetButton",
+   "label": "シェアボタンを非表示",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideSortRepliesMenu",
+   "label": "「返信を並べ替え」メニューを非表示",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideSubscriptions",
+   "label": "サブスクリプションを非表示にする",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideSuggestedContentSearch",
+   "label": "検索のおすすめコンテンツを非表示",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideSuggestedContentTimeline",
+   "label": "おすすめコンテンツを非表示",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideUnavailableQuoteTweets",
+   "label": "表示できないツイートやミュートしたツイートを非表示にする",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideVerifiedTabs",
+   "label": "フォロワーの「認証済み」タブを非表示",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideViewActivityLinks",
+   "label": "「アクティビティを表示」リンクを非表示",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideViews",
+   "label": "表示回数を非表示",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "lightModeTheme",
+   "label": "ライトモードのテーマ",
+   "type": "enum",
+   "default": "light",
+   "options": [
+    "light",
+    "catppuccinLatte",
+    "solarizedLight",
+    "gruvboxLight"
+   ],
+   "theme": true
+  },
+  {
+   "key": "mutableQuoteTweets",
+   "label": "引用ツイートのミュートを有効にする",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "premiumBlueChecks",
+   "label": "プレミアムブルーチェック",
+   "type": "enum",
+   "default": "replace",
+   "options": [
+    "ignore",
+    "replace",
+    "hide"
+   ],
+   "theme": false
+  },
+  {
+   "key": "quoteTweets",
+   "label": "引用ツイート",
+   "type": "enum",
+   "default": "ignore",
+   "options": [
+    "separate",
+    "hide",
+    "ignore"
+   ],
+   "theme": false
+  },
+  {
+   "key": "reducedInteractionMode",
+   "label": "ツイートの操作バーを非表示",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "removeSidebarPanelGradients",
+   "label": "サイドバーパネルのグラデーションを削除",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "restoreLinkHeadlines",
+   "label": "Twitterのリンクプレビューを復元",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "restoreOtherInteractionLinks",
+   "label": "「リツイート」と「いいね」リンクを復元",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "restoreQuoteTweetsLink",
+   "label": "「引用ツイート」リンクを復元",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "retweets",
+   "label": "リツイート",
+   "type": "enum",
+   "default": "separate",
+   "options": [
+    "separate",
+    "hide",
+    "ignore"
+   ],
+   "theme": false
+  },
+  {
+   "key": "revertMediaCarousel",
+   "label": "メディアカルーセルを元に戻す",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "revertProfileTabs",
+   "label": "プロフィールタブの変更を元に戻す",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "revertTwemoji",
+   "label": "Twemojiに戻す",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "revertXBranding",
+   "label": "Twitterのブランド表示を復元",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "showBookmarkButtonUnderFocusedTweets",
+   "label": "ツイートページに表示",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "showPremiumReplyBusiness",
+   "label": "認証済みビジネスアカウントを表示",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "showPremiumReplyFollowedBy",
+   "label": "自分をフォローしているアカウントを表示",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "showPremiumReplyFollowersCount",
+   "label": "フォロワー数が$AMOUNT$人を超えるアカウントを表示",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "showPremiumReplyFollowersCountAmount",
+   "label": "フォロワー数",
+   "type": "enum",
+   "default": "1000000",
+   "options": [
+    "1000",
+    "10000",
+    "100000",
+    "1000000"
+   ],
+   "theme": false
+  },
+  {
+   "key": "showPremiumReplyFollowing",
+   "label": "フォロー中のアカウントを表示",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "showPremiumReplyGovernment",
+   "label": "認証済み政府機関アカウントを表示",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "sortReplies",
+   "label": "返信のデフォルトの並べ替え",
+   "type": "enum",
+   "default": "relevant",
+   "options": [
+    "relevant",
+    "recent",
+    "liked"
+   ],
+   "theme": false
+  },
+  {
+   "key": "themeFollowButtons",
+   "label": "テーマカラーを使用",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "tweetMediaGrid",
+   "label": "画像をグリッド表示",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "tweakQuoteTweetsPage",
+   "label": "引用ツイートページをコンパクトにする",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "unblurSensitiveContent",
+   "label": "センシティブなコンテンツを表示",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "uninvertFollowButtons",
+   "label": "フォローボタンの反転表示を解除",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "addUserHoverCardAccountLocation",
+   "label": "ユーザーカードにアカウントの場所を表示",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "fullWidthContent",
+   "label": "タイムラインのコンテンツを全幅表示",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "fullWidthMedia",
+   "label": "メディア＆カードを全幅表示",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideAccountSwitcher",
+   "label": "アカウントの切り替え",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideChatDrawer",
+   "label": "チャットドロワー",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideExploreNav",
+   "label": "話題を検索",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideExploreNavWithSidebar",
+   "label": "サイドバーが非表示の場合に表示",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideLiveBroadcasts",
+   "label": "ライブ放送を非表示",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideSidebarContent",
+   "label": "サイドバーコンテンツを非表示にする",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "hideSpacesNav",
+   "label": "スペースを作成",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideSuggestedFollows",
+   "label": "おすすめのフォローを非表示",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideTimelineTweetBox",
+   "label": "「いまどうしてる？」ボックスを非表示",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideTodaysNews",
+   "label": "「本日のニュース」を非表示",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideWhatsHappening",
+   "label": "「いまどうしてる？」を非表示",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "navBaseFontSize",
+   "label": "ナビゲーションを通常の文字にする",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "navDensity",
+   "label": "ナビゲーションの密度",
+   "type": "enum",
+   "default": "default",
+   "options": [
+    "default",
+    "comfortable",
+    "compact"
+   ],
+   "theme": false
+  },
+  {
+   "key": "showRelevantPeople",
+   "label": "ツイートページに「おすすめユーザー」を表示",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideLiveBroadcastBar",
+   "label": "ライブ放送バーを非表示",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "preventNextVideoAutoplay",
+   "label": "次の動画の自動再生を防ぐ",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  },
+  {
+   "key": "customCss",
+   "label": "カスタムCSSの内容",
+   "type": "text",
+   "default": "",
+   "theme": false
+  },
+  {
+   "key": "enableCustomCss",
+   "label": "カスタムCSS",
+   "type": "bool",
+   "default": true,
+   "theme": false
+  }
+ ],
+ "selectLabels": {
+  "darkModeTheme": {
+   "lightsOut": "ブラック",
+   "dim": "ダークブルー",
+   "monokaiExtended": "Monokai Extended",
+   "gruvboxDarkSoft": "Gruvbox Dark (Soft)"
+  },
+  "disabledHomeTimelineRedirect": {
+   "notifications": "通知",
+   "messages": "メッセージ"
+  },
+  "fontSize": {
+   "xSmall": "極小",
+   "small": "小",
+   "default": "デフォルト",
+   "large": "大",
+   "xLarge": "特大"
+  },
+  "hideNotifications": {
+   "ignore": "そのまま",
+   "badges": "バッジのみ非表示",
+   "hide": "非表示"
+  },
+  "lightModeTheme": {
+   "light": "明るい",
+   "catppuccinLatte": "Catppuccin Latte",
+   "solarizedLight": "Solarized Light",
+   "gruvboxLight": "Gruvbox Light"
+  },
+  "premiumBlueChecks": {
+   "ignore": "そのまま",
+   "replace": "Twitter Blueロゴに変更",
+   "hide": "非表示"
+  },
+  "quoteTweets": {
+   "separate": "別タブで開く",
+   "hide": "非表示",
+   "ignore": "そのまま"
+  },
+  "retweets": {
+   "separate": "別タブで開く",
+   "hide": "非表示",
+   "ignore": "そのまま"
+  },
+  "showPremiumReplyFollowersCountAmount": {
+   "1000": "1K",
+   "10000": "10K",
+   "100000": "100K",
+   "1000000": "100万"
+  },
+  "sortReplies": {
+   "relevant": "関連性が高い",
+   "recent": "最新",
+   "liked": "いいね"
+  },
+  "navDensity": {
+   "default": "デフォルト",
+   "comfortable": "快適",
+   "compact": "コンパクト"
+  }
+ }
+}

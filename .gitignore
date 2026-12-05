@@ -1,0 +1,18 @@
+# build outputs and packages
+*.zip
+*.exe
+*.pdb
+*.o
+dist/
+native/bin/
+native/obj/
+
+# local state and personal data
+cpt-settings.json
+login-debug.log
+*.log
+.venv/
+__pycache__/
+
+# github snapshot sync records
+*.muse-github-snapshot-sync.json
