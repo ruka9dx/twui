@@ -16,20 +16,21 @@ Python は使わない。
 twui.exe          本体（これを起動する）
 twui.exe.config   本体の設定（exeと同じ場所に必要）
 README.md         このファイル
-config\
-  cpt-settings.json   CPTの初期設定（シード）
 system\           DLL群とソースコード。アプリの一部なので
                   消さないこと
+config\           （任意・通常は同梱なし）
+  cpt-settings.json   CPTの初期設定（シード）として使う
+                  エクスポートJSON。無ければCPTの
+                  デフォルト設定で始まる
 ```
 
 ## Python版からの移行
 
 プロファイル・ログイン・CPT設定は Python版と共有
 （`%LOCALAPPDATA%\twui`）なので、そのまま引き継がれる。
-CPT の設定ファイル `cpt-settings.json` も同じものを
-読み込む（`config` フォルダ内）。設定を更新したくなったら、
-ブラウザ版CPTからエクスポートした JSON を差し替えて
-再起動する。
+初期設定として使わせたい CPT のエクスポートJSONがあれば
+`cpt-settings.json` という名前で `config` フォルダに
+置く（無ければCPTのデフォルト設定で始まる）。
 
 ## CPTの設定変更
 

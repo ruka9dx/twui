@@ -16,7 +16,7 @@ X（旧Twitter）をブラウザなしで軽く見るための、Windows向け�
 
 ## インストール
 
-`twui-setup-vbeta-27.exe`（インストーラー）を実行するか、zip版を展開して `twui.exe` を起動する。メニューの「バージョン情報」からアップデート確認もできる（GitHub Releases を参照）。
+`twui-setup-vbeta-28.exe`（インストーラー）を実行するか、zip版を展開して `twui.exe` を起動する。メニューの「バージョン情報」からアップデート確認もできる（GitHub Releases を参照）。
 
 - 対応環境： Windows 11（.NET Framework 4.8 と WebView2 ランタイムが標準で入っている）
 - インストーラーは管理者権限不要で、`%LOCALAPPDATA%\Programs\twui` に入る
@@ -29,11 +29,13 @@ dotnet build native\twui.csproj -c Release
 
 出力は `native\bin\Release\net48\win-x64\`。配布レイアウト（exe等を上位、DLLとソースを `system\` フォルダへ）は `native\README-native.md` を参照。
 
-インストーラーは NSIS で作る。配布レイアウトを `dist\` にステージしてから：
+インストーラーは twui 本体と同じ見た目の専用アプリ（C#）で、単一ウィンドウで完結する。配布レイアウトを `dist\` にステージして zip に固め、`installer\app\payload.zip` として埋め込んでからビルドする：
 
 ```powershell
-makensis installer\twui.nsi
+dotnet build installer\app\twui-setup.csproj -c Release
 ```
+
+旧来の NSIS スクリプト（`installer\twui.nsi`）も残してあるが、現在はこちらが正。
 
 ## リポジトリ構成
 

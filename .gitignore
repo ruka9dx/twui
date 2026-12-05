@@ -6,6 +6,9 @@
 dist/
 native/bin/
 native/obj/
+installer/app/bin/
+installer/app/obj/
+installer/app/payload.zip
 
 # local state and personal data
 cpt-settings.json

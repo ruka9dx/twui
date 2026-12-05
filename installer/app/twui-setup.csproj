@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <AssemblyName>twui-setup</AssemblyName>
+    <RootNamespace>TwuiSetup</RootNamespace>
+    <ApplicationIcon Condition="Exists('..\..\twui.ico')">..\..\twui.ico</ApplicationIcon>
+    <LangVersion>7.3</LangVersion>
+    <AssemblyTitle>twui setup</AssemblyTitle>
+    <AssemblyProduct>twui</AssemblyProduct>
+    <AssemblyVersion>0.9.28.0</AssemblyVersion>
+    <FileVersion>0.9.28.0</FileVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
+    <Reference Include="Microsoft.CSharp" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <EmbeddedResource Include="payload.zip" LogicalName="payload.zip" />
+    <EmbeddedResource Include="..\..\twui-icon.png" LogicalName="twui-icon.png" />
+  </ItemGroup>
+
+</Project>
