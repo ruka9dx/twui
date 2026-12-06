@@ -289,13 +289,15 @@ namespace Twui
             Color.FromArgb(20, 20, 25);
         private static readonly Color Field =
             Color.FromArgb(30, 30, 36);
-        private static readonly Color Accent =
-            Color.FromArgb(29, 155, 240);
+        private static Color Accent
+        {
+            get { return Theme.Accent; }
+        }
 
         private readonly List<Group> _groups =
             new List<Group>();
         private readonly List<Row> _rows = new List<Row>();
-        private readonly CheckBox _enabledBox = new CheckBox();
+        private readonly CheckBox _enabledBox = new AccentCheckBox();
         private readonly TextBox _search = new TextBox();
         // Plain panels on purpose: a double-buffered
         // scroll surface cannot reuse shifted pixels,
@@ -428,8 +430,21 @@ namespace Twui
         internal static Icon GearIcon()
         {
             if (_gearIcon != null) return _gearIcon;
-            _gearBitmap = new Bitmap(32, 32);
-            using (var g = Graphics.FromImage(_gearBitmap))
+            _gearBitmap = GearBitmap(
+                Color.FromArgb(231, 231, 234));
+            _gearIcon =
+                Icon.FromHandle(_gearBitmap.GetHicon());
+            return _gearIcon;
+        }
+
+        // The gear glyph drawn in any color
+        // (the title bars and the settings
+        // button tint it with the accent).
+        internal static Bitmap GearBitmap(
+            Color color)
+        {
+            var bmp = new Bitmap(32, 32);
+            using (var g = Graphics.FromImage(bmp))
             {
                 g.SmoothingMode =
                     SmoothingMode.AntiAlias;
@@ -462,16 +477,14 @@ namespace Twui
                 path.AddEllipse(
                     (float)(cx - 5.5), (float)(cy - 5.5),
                     11f, 11f);
-                using (var brush = new SolidBrush(
-                    Color.FromArgb(231, 231, 234)))
+                using (var brush =
+                    new SolidBrush(color))
                 {
                     g.FillPath(brush, path);
                 }
                 path.Dispose();
             }
-            _gearIcon =
-                Icon.FromHandle(_gearBitmap.GetHicon());
-            return _gearIcon;
+            return bmp;
         }
 
         // Rounded-corner region helpers (per-corner
@@ -587,7 +600,7 @@ namespace Twui
 
         public SettingsForm(Dictionary<string, object> root)
         {
-            Text = "Control Panel for Twitter 設定";
+            Text = Loc.T("Control Panel for Twitter 設定");
             try { Icon = GearIcon(); }
             catch { /* icon is cosmetic */ }
             ClientSize = new Size(620, 700);
@@ -615,17 +628,17 @@ namespace Twui
                 BackColor = Bg,
             };
             _enabledBox.Text =
-                "Control Panel for Twitter を有効にする";
+                Loc.T("Control Panel for Twitter を有効にする");
             _enabledBox.AutoSize = true;
             _enabledBox.Location = new Point(14, 10);
             _enabledBox.ForeColor = Color.White;
             _enabledBox.Checked = true;
             top.Controls.Add(_enabledBox);
-            var exportBtn = MakeButton("エクスポート", 100, false);
+            var exportBtn = MakeButton(Loc.T("エクスポート"), 100, false);
             exportBtn.Location = new Point(386, 6);
             exportBtn.Click += (s, e) => ExportSettings();
             top.Controls.Add(exportBtn);
-            var importBtn = MakeButton("インポート", 100, false);
+            var importBtn = MakeButton(Loc.T("インポート"), 100, false);
             importBtn.Location = new Point(492, 6);
             importBtn.Click += (s, e) => ImportSettings();
             top.Controls.Add(importBtn);
@@ -638,29 +651,11 @@ namespace Twui
             top.Controls.Add(searchWrap);
             Controls.Add(top);
             SendMessage(_search.Handle, 0x1501, IntPtr.Zero,
-                        "設定を検索");
+                        Loc.T("設定を検索"));
 
-            // --- bottom bar: buttons ---
-            var bottom = new Panel
-            {
-                Dock = DockStyle.Bottom,
-                Height = 52,
-                BackColor = Bg,
-            };
-            // Changes apply live, so the only button is
-            // Close (the OK button also carried the
-            // default-button frame that drew a white
-            // rectangle around it).
-            var closeBtn = MakeButton("閉じる", 110, true);
-            closeBtn.Location = new Point(498, 11);
-            closeBtn.Click += (s, e) =>
-            {
-                var handler = CloseRequested;
-                if (handler != null) handler();
-                else Close();
-            };
-            bottom.Controls.Add(closeBtn);
-            Controls.Add(bottom);
+            // No bottom bar: changes apply live,
+            // and the host's own close button
+            // dismisses the window.
 
             // --- scrollable groups ---
             _scroll.Dock = DockStyle.Fill;
@@ -908,7 +903,7 @@ namespace Twui
             {
                 Text = "▼",
                 AutoSize = true,
-                ForeColor = Color.White,
+                ForeColor = Accent,
                 Location = new Point(560, 10),
                 Cursor = Cursors.Hand,
             };
@@ -986,7 +981,7 @@ namespace Twui
             int x = 14 + indent * 22;
             if (type == "bool")
             {
-                var box = new CheckBox
+                var box = new AccentCheckBox
                 {
                     Text = label,
                     AutoSize = true,
@@ -1206,6 +1201,38 @@ namespace Twui
         // --------------------------------------------------
         // values in / changes out
         // --------------------------------------------------
+        // Re-colors the group arrows after an
+        // accent change.
+        public void ApplyAccent()
+        {
+            foreach (var group in _groups)
+            {
+                if (group.Arrow != null)
+                {
+                    group.Arrow.ForeColor = Accent;
+                }
+            }
+        }
+
+        // Re-texts this form in the new
+        // Loc.Current language, and re-applies
+        // the search box's cue text (which is
+        // not a control Text). The CPT item
+        // labels come from the CPT metadata and
+        // are not keys, so they stay as they
+        // are.
+        public void Relocalize(string oldLang)
+        {
+            Loc.RelocalizeTree(this, oldLang);
+            try
+            {
+                SendMessage(_search.Handle,
+                    0x1501, IntPtr.Zero,
+                    Loc.T("設定を検索"));
+            }
+            catch { /* best-effort */ }
+        }
+
         public void SetConfig(
             Dictionary<string, object> config)
         {
@@ -1528,11 +1555,11 @@ namespace Twui
             };
             using (var dialog = new SaveFileDialog
             {
-                Filter = "JSON ファイル (*.json)|*.json",
+                Filter = Loc.T("JSON ファイル (*.json)|*.json"),
                 FileName =
                     "control-panel-for-twitter" +
                     "-v4.99.7-settings.json",
-                Title = "設定をエクスポート",
+                Title = Loc.T("設定をエクスポート"),
             })
             {
                 if (dialog.ShowDialog(this) !=
@@ -1553,7 +1580,7 @@ namespace Twui
                 catch (Exception ex)
                 {
                     MessageBox.Show(
-                        this, ex.Message, "エクスポート失敗",
+                        this, ex.Message, Loc.T("エクスポート失敗"),
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Warning);
                 }
@@ -1568,8 +1595,8 @@ namespace Twui
             string text;
             using (var dialog = new OpenFileDialog
             {
-                Filter = "JSON ファイル (*.json)|*.json",
-                Title = "設定をインポート",
+                Filter = Loc.T("JSON ファイル (*.json)|*.json"),
+                Title = Loc.T("設定をインポート"),
             })
             {
                 if (dialog.ShowDialog(this) !=
@@ -1585,7 +1612,7 @@ namespace Twui
                 catch (Exception ex)
                 {
                     MessageBox.Show(
-                        this, ex.Message, "インポート失敗",
+                        this, ex.Message, Loc.T("インポート失敗"),
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Warning);
                     return;
@@ -1636,16 +1663,17 @@ namespace Twui
                 ApplyAllDiffs();
                 MessageBox.Show(
                     this,
-                    applied + "件の設定を読み込んで" +
-                    "反映しました。",
-                    "インポート",
+                    string.Format(Loc.T(
+                        "{0}件の設定を読み込んで" +
+                        "反映しました。"), applied),
+                    Loc.T("インポート"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
             }
             catch (Exception ex)
             {
                 MessageBox.Show(
-                    this, ex.Message, "インポート失敗",
+                    this, ex.Message, Loc.T("インポート失敗"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
             }

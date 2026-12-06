@@ -18,7 +18,10 @@
 //   The app profile in %LOCALAPPDATA%\twui (login
 //   session and CPT config) is kept on uninstall.
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
+using System.Text.RegularExpressions;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
@@ -43,6 +46,12 @@ namespace TwuiSetup
                     .Equals("uninstall.exe",
                         StringComparison
                             .OrdinalIgnoreCase);
+            string uiLang = CultureInfo
+                .CurrentUICulture
+                .TwoLetterISOLanguageName;
+            SLoc.Current = uiLang == "ko"
+                ? "ko"
+                : uiLang == "ja" ? "ja" : "en";
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(
                 false);
@@ -119,6 +128,154 @@ namespace TwuiSetup
             path.CloseFigure();
             return path;
         }
+    }
+
+    // Installer UI strings. The Japanese text
+    // is the key; English / Korean come from
+    // the tables. The language names themselves
+    // are never translated.
+    internal static class SLoc
+    {
+        public static string Current = "ja";
+
+        public static string T(string ja)
+        {
+            if (Current == "ja") return ja;
+            var table = Current == "ko" ? Ko : En;
+            string value;
+            return table.TryGetValue(ja, out value)
+                ? value : ja;
+        }
+
+        private static readonly
+            Dictionary<string, string> En =
+            new Dictionary<string, string>
+        {
+            { "twui アンインストール",
+                "twui Uninstall" },
+            { "セットアップ", "Setup" },
+            { "twui をこの PC から削除します",
+                "Remove twui from this PC" },
+            { "ブラウザなしで X を見る、軽量クライアント",
+                "A lightweight client for X, " +
+                "no browser needed" },
+            { "デスクトップにショートカットを作成",
+                "Create a desktop shortcut" },
+            { "スタートアップに登録（Windows 起動時に自動起動）",
+                "Start with Windows " +
+                "(launch automatically at sign-in)" },
+            { "インストール後に twui を起動する",
+                "Launch twui after installation" },
+            { "インストール先", "Install location" },
+            { "参照...", "Browse..." },
+            { "アンインストール", "Uninstall" },
+            { "インストール", "Install" },
+            { "完了", "Done" },
+            { "閉じる", "Close" },
+            { "twui のインストール先フォルダーを選択してください",
+                "Choose the folder to install " +
+                "twui into" },
+            { "起動中の twui を終了しています…",
+                "Closing the running twui…" },
+            { "ファイルをコピーしています…",
+                "Copying files…" },
+            { "ショートカットを作成しています…",
+                "Creating shortcuts…" },
+            { "登録情報を書き込んでいます…",
+                "Writing registration info…" },
+            { "ショートカットを削除しています…",
+                "Removing shortcuts…" },
+            { "登録情報を削除しています…",
+                "Removing registration info…" },
+            { "ファイルを削除しています…",
+                "Deleting files…" },
+            { "完了。twui を起動します…",
+                "Done. Launching twui…" },
+            { "アンインストールが完了しました。",
+                "Uninstall complete." },
+            { "インストールが完了しました。",
+                "Installation complete." },
+            { "エラー: ", "Error: " },
+            { "twui のインストールフォルダーが見つかりません",
+                "The twui installation folder " +
+                "was not found" },
+            { "インストール完了",
+                "Installation complete" },
+            { "インストールが完了しました。\nインストーラーを削除しますか？",
+                "Installation is complete.\n" +
+                "Delete the installer file?" },
+            { "削除する", "Delete" },
+            { "残す", "Keep" },
+            { "アンインストール.lnk",
+                "Uninstall.lnk" },
+            { "アプリ本体とショートカットを削除します。設定とログイン情報（%LOCALAPPDATA%\\twui）は残ります。",
+                "This removes the app and its " +
+                "shortcuts. Your settings and " +
+                "sign-in data " +
+                "(%LOCALAPPDATA%\\twui) are kept." },
+        };
+
+        private static readonly
+            Dictionary<string, string> Ko =
+            new Dictionary<string, string>
+        {
+            { "twui アンインストール",
+                "twui 제거" },
+            { "セットアップ", "설치" },
+            { "twui をこの PC から削除します",
+                "이 PC에서 twui를 제거합니다" },
+            { "ブラウザなしで X を見る、軽量クライアント",
+                "브라우저 없이 X를 보는 " +
+                "가벼운 클라이언트" },
+            { "デスクトップにショートカットを作成",
+                "바탕 화면에 바로 가기 만들기" },
+            { "スタートアップに登録（Windows 起動時に自動起動）",
+                "Windows 시작 시 자동 실행" },
+            { "インストール後に twui を起動する",
+                "설치 후 twui 실행" },
+            { "インストール先", "설치 위치" },
+            { "参照...", "찾아보기..." },
+            { "アンインストール", "제거" },
+            { "インストール", "설치" },
+            { "完了", "완료" },
+            { "閉じる", "닫기" },
+            { "twui のインストール先フォルダーを選択してください",
+                "twui를 설치할 폴더를 선택하세요" },
+            { "起動中の twui を終了しています…",
+                "실행 중인 twui를 종료하는 중…" },
+            { "ファイルをコピーしています…",
+                "파일을 복사하는 중…" },
+            { "ショートカットを作成しています…",
+                "바로 가기를 만드는 중…" },
+            { "登録情報を書き込んでいます…",
+                "등록 정보를 쓰는 중…" },
+            { "ショートカットを削除しています…",
+                "바로 가기를 삭제하는 중…" },
+            { "登録情報を削除しています…",
+                "등록 정보를 삭제하는 중…" },
+            { "ファイルを削除しています…",
+                "파일을 삭제하는 중…" },
+            { "完了。twui を起動します…",
+                "완료. twui를 실행합니다…" },
+            { "アンインストールが完了しました。",
+                "제거가 완료되었습니다." },
+            { "インストールが完了しました。",
+                "설치가 완료되었습니다." },
+            { "エラー: ", "오류: " },
+            { "twui のインストールフォルダーが見つかりません",
+                "twui 설치 폴더를 찾을 수 없습니다" },
+            { "インストール完了", "설치 완료" },
+            { "インストールが完了しました。\nインストーラーを削除しますか？",
+                "설치가 완료되었습니다.\n" +
+                "설치 파일을 삭제할까요?" },
+            { "削除する", "삭제" },
+            { "残す", "유지" },
+            { "アンインストール.lnk", "제거.lnk" },
+            { "アプリ本体とショートカットを削除します。設定とログイン情報（%LOCALAPPDATA%\\twui）は残ります。",
+                "앱 본체와 바로 가기를 " +
+                "삭제합니다. 설정과 로그인 정보" +
+                "(%LOCALAPPDATA%\\twui)는 남습니다." },
+        };
     }
 
     // A button drawn as a panel (no native Button
@@ -206,7 +363,7 @@ namespace TwuiSetup
 
         public DeleteInstallerForm(string fileName)
         {
-            Text = "インストール完了";
+            Text = SLoc.T("インストール完了");
             ClientSize = new Size(430, 196);
             StartPosition =
                 FormStartPosition.CenterParent;
@@ -222,8 +379,9 @@ namespace TwuiSetup
 
             var msg = new Label
             {
-                Text = "インストールが完了しました。\n" +
-                    "インストーラーを削除しますか？",
+                Text = SLoc.T(
+                    "インストールが完了しました。\n" +
+                    "インストーラーを削除しますか？"),
                 ForeColor = Color.White,
                 AutoSize = true,
                 Location = new Point(20, 18),
@@ -241,7 +399,7 @@ namespace TwuiSetup
             Controls.Add(name);
 
             var deleteBtn = new PanelButton(
-                "削除する", false);
+                SLoc.T("削除する"), false);
             deleteBtn.Location = new Point(20, 128);
             deleteBtn.Size = new Size(150, 40);
             deleteBtn.Clicked += (s, e) =>
@@ -251,7 +409,7 @@ namespace TwuiSetup
             };
             Controls.Add(deleteBtn);
             var keepBtn = new PanelButton(
-                "残す", true);
+                SLoc.T("残す"), true);
             keepBtn.Location = new Point(260, 128);
             keepBtn.Size = new Size(150, 40);
             keepBtn.Clicked += (s, e) => Close();
@@ -294,6 +452,15 @@ namespace TwuiSetup
         private bool _busy;
         private bool _done;
         private bool _deleteInstallerOnExit;
+        private Label _subLabel;
+        private Label _noteLabel;
+        private int _version;
+        // null while working, "done" / "error"
+        // once the main button's job finished.
+        private string _finished;
+        private readonly List<KeyValuePair<
+            string, Label>> _langLabels =
+            new List<KeyValuePair<string, Label>>();
 
         public SetupForm(bool uninstall)
         {
@@ -313,10 +480,12 @@ namespace TwuiSetup
                 : _defaultDir;
             int version = typeof(SetupForm).Assembly
                 .GetName().Version.Build;
+            _version = version;
 
             Text = uninstall
-                ? "twui アンインストール"
-                : "twui vbeta-" + version + " セットアップ";
+                ? SLoc.T("twui アンインストール")
+                : "twui vbeta-" + version + " " +
+                  SLoc.T("セットアップ");
             ClientSize = new Size(560, 436);
             StartPosition =
                 FormStartPosition.CenterScreen;
@@ -364,19 +533,59 @@ namespace TwuiSetup
                 BackColor = Color.Transparent,
             };
             Controls.Add(title);
-            var sub = new Label
+            _subLabel = new Label
             {
                 Text = uninstall
-                    ? "twui をこの PC から削除します"
-                    : "vbeta-" + version +
-                      " — ブラウザなしで X を見る、" +
-                      "軽量クライアント",
+                    ? SLoc.T(
+                        "twui をこの PC から削除します")
+                    : "vbeta-" + version + " — " +
+                      SLoc.T(
+                        "ブラウザなしで X を見る、" +
+                        "軽量クライアント"),
                 ForeColor = Ui.Muted,
                 AutoSize = true,
                 Location = new Point(104, 62),
                 BackColor = Color.Transparent,
             };
-            Controls.Add(sub);
+            Controls.Add(_subLabel);
+
+            // Language switcher (top right):
+            // every string in this window is
+            // re-texted the moment one is
+            // clicked, and the choice is
+            // written into the app's settings
+            // on install.
+            string[] langKeys = { "ja", "en", "ko" };
+            string[] langNames =
+                { "日本語", "English", "한국어" };
+            int langX = 352;
+            for (int i = 0; i < langKeys.Length;
+                i++)
+            {
+                string key = langKeys[i];
+                var ll = new Label
+                {
+                    Text = langNames[i],
+                    AutoSize = true,
+                    Location = new Point(langX, 26),
+                    BackColor = Color.Transparent,
+                    Cursor = Cursors.Hand,
+                };
+                ll.Click += (s, e) =>
+                {
+                    if (SLoc.Current != key)
+                    {
+                        SLoc.Current = key;
+                        Relocalize();
+                    }
+                };
+                _langLabels.Add(
+                    new KeyValuePair<string, Label>(
+                        key, ll));
+                Controls.Add(ll);
+                langX += ll.PreferredWidth + 12;
+            }
+            StyleLangLabels();
 
             _optionsCard = new Panel
             {
@@ -388,14 +597,17 @@ namespace TwuiSetup
             _optionsCard.SizeChanged +=
                 (s, e) => Ui.ApplyRegion(_optionsCard, 10);
             _desktopBox = MakeCheck(
-                "デスクトップにショートカットを作成",
+                SLoc.T(
+                    "デスクトップにショートカットを作成"),
                 16, true);
             _startupBox = MakeCheck(
-                "スタートアップに登録" +
-                "（Windows 起動時に自動起動）",
+                SLoc.T(
+                    "スタートアップに登録" +
+                    "（Windows 起動時に自動起動）"),
                 50, false);
             _launchBox = MakeCheck(
-                "インストール後に twui を起動する",
+                SLoc.T(
+                    "インストール後に twui を起動する"),
                 84, true);
             _optionsCard.Controls.Add(_desktopBox);
             _optionsCard.Controls.Add(_startupBox);
@@ -405,7 +617,7 @@ namespace TwuiSetup
             // --- install folder row (install mode) ---
             _dirLabel = new Label
             {
-                Text = "インストール先",
+                Text = SLoc.T("インストール先"),
                 ForeColor = Ui.Muted,
                 AutoSize = true,
                 Location = new Point(24, 246),
@@ -433,25 +645,26 @@ namespace TwuiSetup
             _pathWrap.Controls.Add(_pathBox);
             Controls.Add(_pathWrap);
             _browseButton = new PanelButton(
-                "参照...", false);
+                SLoc.T("参照..."), false);
             _browseButton.Location =
                 new Point(424, 264);
             _browseButton.Size = new Size(112, 32);
             _browseButton.Clicked += OnBrowse;
             Controls.Add(_browseButton);
 
-            var note = new Label
+            _noteLabel = new Label
             {
-                Text = "アプリ本体とショートカットを" +
+                Text = SLoc.T(
+                    "アプリ本体とショートカットを" +
                     "削除します。設定とログイン情報" +
-                    "（%LOCALAPPDATA%\\twui）は残ります。",
+                    "（%LOCALAPPDATA%\\twui）は残ります。"),
                 ForeColor = Ui.Muted,
                 AutoSize = true,
                 Location = new Point(24, 130),
                 BackColor = Color.Transparent,
                 Visible = uninstall,
             };
-            Controls.Add(note);
+            Controls.Add(_noteLabel);
 
             _status = new Label
             {
@@ -484,7 +697,9 @@ namespace TwuiSetup
             Controls.Add(track);
 
             _mainButton = new PanelButton(
-                uninstall ? "アンインストール" : "インストール",
+                uninstall
+                    ? SLoc.T("アンインストール")
+                    : SLoc.T("インストール"),
                 true);
             _mainButton.Location = new Point(24,
                 uninstall ? 256 : 360);
@@ -516,6 +731,140 @@ namespace TwuiSetup
             };
         }
 
+        private void StyleLangLabels()
+        {
+            foreach (var pair in _langLabels)
+            {
+                bool selected =
+                    pair.Key == SLoc.Current;
+                pair.Value.ForeColor = selected
+                    ? Ui.Accent : Ui.Muted;
+                pair.Value.Font = new Font(Font,
+                    selected
+                        ? FontStyle.Bold
+                        : FontStyle.Regular);
+            }
+        }
+
+        // Re-texts the whole window in the
+        // newly chosen language, in place.
+        private void Relocalize()
+        {
+            Text = _uninstall
+                ? SLoc.T("twui アンインストール")
+                : "twui vbeta-" + _version + " " +
+                  SLoc.T("セットアップ");
+            if (_subLabel != null)
+            {
+                _subLabel.Text = _uninstall
+                    ? SLoc.T(
+                        "twui をこの PC から削除します")
+                    : "vbeta-" + _version + " — " +
+                      SLoc.T(
+                        "ブラウザなしで X を見る、" +
+                        "軽量クライアント");
+            }
+            if (_desktopBox != null)
+            {
+                _desktopBox.Text = SLoc.T(
+                    "デスクトップにショートカットを作成");
+            }
+            if (_startupBox != null)
+            {
+                _startupBox.Text = SLoc.T(
+                    "スタートアップに登録" +
+                    "（Windows 起動時に自動起動）");
+            }
+            if (_launchBox != null)
+            {
+                _launchBox.Text = SLoc.T(
+                    "インストール後に twui を起動する");
+            }
+            if (_dirLabel != null)
+            {
+                _dirLabel.Text =
+                    SLoc.T("インストール先");
+            }
+            if (_browseButton != null)
+            {
+                _browseButton.Text =
+                    SLoc.T("参照...");
+            }
+            if (_noteLabel != null)
+            {
+                _noteLabel.Text = SLoc.T(
+                    "アプリ本体とショートカットを" +
+                    "削除します。設定とログイン情報" +
+                    "（%LOCALAPPDATA%\\twui）は残ります。");
+            }
+            if (_mainButton != null)
+            {
+                _mainButton.Text =
+                    _finished == "done"
+                        ? SLoc.T("完了")
+                        : _finished == "error"
+                            ? SLoc.T("閉じる")
+                            : _uninstall
+                                ? SLoc.T(
+                                    "アンインストール")
+                                : SLoc.T(
+                                    "インストール");
+            }
+            StyleLangLabels();
+        }
+
+        // Writes the installer's chosen
+        // language into the app's settings
+        // file, so twui starts in the same
+        // language. Merges into an existing
+        // settings file without touching the
+        // other values.
+        private void SaveAppLanguage()
+        {
+            try
+            {
+                string dir = Path.Combine(
+                    Environment.GetFolderPath(
+                        Environment.SpecialFolder
+                            .LocalApplicationData),
+                    "twui");
+                Directory.CreateDirectory(dir);
+                string path = Path.Combine(
+                    dir, "app-settings.json");
+                string lang = SLoc.Current;
+                string json = File.Exists(path)
+                    ? File.ReadAllText(path)
+                    : null;
+                if (json != null &&
+                    json.Contains("\"language\""))
+                {
+                    json = Regex.Replace(json,
+                        "\"language\"\\s*:\\s*" +
+                        "\"[^\"]*\"",
+                        "\"language\": \"" +
+                        lang + "\"");
+                }
+                else if (json != null)
+                {
+                    int brace = json.IndexOf('{');
+                    if (brace >= 0)
+                    {
+                        json = json.Insert(
+                            brace + 1,
+                            "\n  \"language\": \"" +
+                            lang + "\",");
+                    }
+                }
+                else
+                {
+                    json = "{\n  \"language\": \"" +
+                        lang + "\"\n}\n";
+                }
+                File.WriteAllText(path, json);
+            }
+            catch { /* best-effort */ }
+        }
+
         private void OnBrowse(object sender, EventArgs e)
         {
             var initial =
@@ -529,17 +878,18 @@ namespace TwuiSetup
             // classic tree dialog takes over.
             string picked = ModernFolderPicker.Pick(
                 this,
-                "twui のインストール先フォルダーを" +
-                "選択してください",
+                SLoc.T(
+                    "twui のインストール先" +
+                    "フォルダーを選択してください"),
                 initial);
             if (picked == null)
             {
                 using (var dlg =
                     new FolderBrowserDialog())
                 {
-                    dlg.Description =
+                    dlg.Description = SLoc.T(
                         "twui のインストール先" +
-                        "フォルダーを選択してください";
+                        "フォルダーを選択してください");
                     dlg.SelectedPath = initial;
                     dlg.ShowNewFolderButton = true;
                     if (dlg.ShowDialog(this) ==
@@ -659,7 +1009,8 @@ namespace TwuiSetup
                 if (!_uninstall &&
                     _launchBox.Checked)
                 {
-                    SetStatus("完了。twui を起動します…");
+                    SetStatus(SLoc.T(
+                        "完了。twui を起動します…"));
                     try
                     {
                         Process.Start(Path.Combine(
@@ -671,17 +1022,22 @@ namespace TwuiSetup
                     return;
                 }
                 SetStatus(_uninstall
-                    ? "アンインストールが完了しました。"
-                    : "インストールが完了しました。");
+                    ? SLoc.T(
+                        "アンインストールが完了しました。")
+                    : SLoc.T(
+                        "インストールが完了しました。"));
                 _done = true;
-                _mainButton.Text = "完了";
+                _finished = "done";
+                _mainButton.Text = SLoc.T("完了");
                 _mainButton.Enabled = true;
             }
             catch (Exception ex)
             {
-                SetStatus("エラー: " + ex.Message);
+                SetStatus(
+                    SLoc.T("エラー: ") + ex.Message);
                 _done = true;
-                _mainButton.Text = "閉じる";
+                _finished = "error";
+                _mainButton.Text = SLoc.T("閉じる");
                 _mainButton.Enabled = true;
             }
             finally
@@ -711,11 +1067,13 @@ namespace TwuiSetup
 
         private void DoInstall()
         {
-            SetStatus("起動中の twui を終了しています…");
+            SetStatus(SLoc.T(
+                "起動中の twui を終了しています…"));
             CloseTwui();
             SetProgress(10);
 
-            SetStatus("ファイルをコピーしています…");
+            SetStatus(SLoc.T(
+                "ファイルをコピーしています…"));
             ExtractPayload(_installDir);
             SetProgress(70);
 
@@ -728,7 +1086,8 @@ namespace TwuiSetup
                 true);
             SetProgress(78);
 
-            SetStatus("ショートカットを作成しています…");
+            SetStatus(SLoc.T(
+                "ショートカットを作成しています…"));
             var exe = Path.Combine(
                 _installDir, "twui.exe");
             var startMenu = Path.Combine(
@@ -742,7 +1101,7 @@ namespace TwuiSetup
                 exe, _installDir);
             MakeShortcut(
                 Path.Combine(startMenu,
-                    "アンインストール.lnk"),
+                    SLoc.T("アンインストール.lnk")),
                 Path.Combine(_installDir,
                     "uninstall.exe"),
                 _installDir);
@@ -761,7 +1120,8 @@ namespace TwuiSetup
             }
             SetProgress(88);
 
-            SetStatus("登録情報を書き込んでいます…");
+            SetStatus(SLoc.T(
+                "登録情報を書き込んでいます…"));
             using (var key = Registry.CurrentUser
                 .CreateSubKey(
                     "Software\\Microsoft\\Windows\\" +
@@ -808,6 +1168,7 @@ namespace TwuiSetup
                     }
                 }
             }
+            SaveAppLanguage();
             SetProgress(96);
         }
 
@@ -819,14 +1180,17 @@ namespace TwuiSetup
                     _installDir, "twui.exe")))
             {
                 throw new InvalidOperationException(
-                    "twui のインストールフォルダーが" +
-                    "見つかりません");
+                    SLoc.T(
+                        "twui のインストール" +
+                        "フォルダーが見つかりません"));
             }
-            SetStatus("起動中の twui を終了しています…");
+            SetStatus(SLoc.T(
+                "起動中の twui を終了しています…"));
             CloseTwui();
             SetProgress(20);
 
-            SetStatus("ショートカットを削除しています…");
+            SetStatus(SLoc.T(
+                "ショートカットを削除しています…"));
             var startMenu = Path.Combine(
                 Environment.GetFolderPath(
                     Environment.SpecialFolder
@@ -840,7 +1204,8 @@ namespace TwuiSetup
             TryDeleteFile(desktopLink);
             SetProgress(45);
 
-            SetStatus("登録情報を削除しています…");
+            SetStatus(SLoc.T(
+                "登録情報を削除しています…"));
             Registry.CurrentUser.DeleteSubKeyTree(
                 "Software\\Microsoft\\Windows\\" +
                 "CurrentVersion\\Uninstall\\twui",
@@ -859,7 +1224,8 @@ namespace TwuiSetup
             }
             SetProgress(65);
 
-            SetStatus("ファイルを削除しています…");
+            SetStatus(SLoc.T(
+                "ファイルを削除しています…"));
             // Everything except this running
             // uninstaller; the folder itself and
             // uninstall.exe are removed by a deferred

@@ -1,0 +1,666 @@
+// twui accent recolor for the X page itself.
+//
+// twui's accent color lives in twui's own
+// settings (never in Control Panel for
+// Twitter's config, so CPT exports stay
+// clean).
+//
+// How X paints its accent: a linked
+// cross-origin stylesheet (its rules are
+// not readable from the page) plus some
+// inline styles. So this script works
+// from the rendered result instead: it
+// finds elements whose computed
+// background / text / border / fill color
+// is X's default blue, tags them with a
+// data attribute, and one generated
+// stylesheet recolors the tagged elements
+// with !important rules. A mutation
+// observer keeps up with the SPA as new
+// content renders. The color persists in
+// localStorage; the host updates it live
+// through __twuiSetAccent. Progress is
+// reported to the host as 'twui:accent:'
+// messages for the debug log.
+(function () {
+  'use strict';
+
+  var KEY = 'twui-accent';
+  var FALLBACK = '__TWUI_ACCENT__';
+  var BLUE = 'rgb(29, 155, 240)';
+
+  function post(msg) {
+    try {
+      window.chrome.webview.postMessage(msg);
+    } catch (e) { /* host not listening */ }
+  }
+
+  function fail(where, e) {
+    post('twui:accent:error ' + where + ': ' +
+      (e && e.message ? e.message : e));
+  }
+
+  post('twui:accent:boot');
+
+  function parse(hex) {
+    var m = /^#([0-9a-fA-F]{6})$/.exec(hex || '');
+    if (!m) return null;
+    var n = parseInt(m[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+
+  function rgbStr(c) {
+    return 'rgb(' + c[0] + ', ' + c[1] + ', ' +
+      c[2] + ')';
+  }
+
+  var accent = parse(FALLBACK) || [29, 155, 240];
+
+  var BLUE_DARK = 'rgb(26, 140, 216)';
+
+  // A computed color from X's blue family
+  // (the base blue, or its darker hover
+  // shade).
+  function isBlue(value) {
+    return !!value &&
+      (value.indexOf(BLUE) >= 0 ||
+       value.indexOf(BLUE_DARK) >= 0);
+  }
+
+  // Rewrites an element's existing inline
+  // override (the previous accent) to the
+  // current accent, keeping any alpha.
+  function recolorInline(el, prop) {
+    var cur = el.style.getPropertyValue(prop);
+    if (!cur) return;
+    var desired = accentize(cur);
+    if (cur !== desired) {
+      el.style.setProperty(prop, desired,
+        'important');
+    }
+  }
+
+  // The accent in the same shape as a
+  // computed color: rgba() with the
+  // original alpha when the source color
+  // is translucent (X's 10% selection
+  // tints must stay tints), rgb() when
+  // opaque.
+  function accentize(value) {
+    var m = /rgba\(\s*[\d.]+\s*,\s*[\d.]+\s*,\s*[\d.]+\s*,\s*([\d.]+)\s*\)/
+      .exec(value || '');
+    if (m && parseFloat(m[1]) < 1) {
+      return 'rgba(' + accent[0] + ', ' +
+        accent[1] + ', ' + accent[2] + ', ' +
+        m[1] + ')';
+    }
+    return rgbStr(accent);
+  }
+
+  // Role -> CSS property set inline.
+  var ROLE_PROP = {
+    bg: 'background-color',
+    fg: 'color',
+    bc: 'border-color',
+    fl: 'fill',
+    st: 'stroke'
+  };
+
+  // Replaces X's blue family (base + hover
+  // shade) inside a CSS value string with
+  // the current accent (used for
+  // box-shadow, whose value differs per
+  // element and so cannot live in the
+  // shared stylesheet).
+  function replaceColors(value) {
+    var dark = [
+      Math.round(accent[0] * 0.9),
+      Math.round(accent[1] * 0.9),
+      Math.round(accent[2] * 0.9)
+    ];
+    return value
+      .replace(
+        /(rgba?\(\s*)29\s*,\s*155\s*,\s*240/g,
+        function (m, p1) {
+          return p1 + accent[0] + ', ' +
+            accent[1] + ', ' + accent[2];
+        })
+      .replace(
+        /(rgba?\(\s*)26\s*,\s*140\s*,\s*216/g,
+        function (m, p1) {
+          return p1 + dark[0] + ', ' +
+            dark[1] + ', ' + dark[2];
+        });
+  }
+
+  // ---- tagging ----
+  var tagged = [];
+
+  function tagElement(el) {
+    if (!el || el.nodeType !== 1) return;
+    var cs;
+    try {
+      cs = window.getComputedStyle(el);
+    } catch (e) { return; }
+    if (!cs) return;
+    // Box-shadow borders (X draws some
+    // outlines as inset shadows): the value
+    // is per-element, so it is rewritten as
+    // an inline !important style. The
+    // original inline value is remembered
+    // for untagAll.
+    if (cs.boxShadow &&
+        (cs.boxShadow.indexOf(BLUE) >= 0 ||
+         cs.boxShadow.indexOf(
+           'rgb(26, 140, 216)') >= 0) &&
+        !el.hasAttribute('data-twui-bs')) {
+      el.setAttribute('data-twui-bs', '1');
+      try {
+        el.dataset.twuiBsOrig =
+          el.style.getPropertyValue(
+            'box-shadow') || '';
+        el.dataset.twuiBsBlue = cs.boxShadow;
+        var bsDesired = replaceColors(
+          cs.boxShadow);
+        if (el.style.getPropertyValue(
+              'box-shadow') !== bsDesired ||
+            el.style.getPropertyPriority(
+              'box-shadow') !== 'important') {
+          el.style.setProperty('box-shadow',
+            bsDesired, 'important');
+        }
+      } catch (e) { /* ignore */ }
+      if (tagged.indexOf(el) < 0) {
+        tagged.push(el);
+      }
+    }
+    // Roles already tagged stay (the
+    // computed colors now show the accent,
+    // not the blue); only new roles merge
+    // in, so re-checks on hover still pick
+    // up states that appear later.
+    var existing = el.hasAttribute('data-twui-a')
+      ? el.getAttribute('data-twui-a').split(' ')
+      : [];
+    var roles = [];
+    if (isBlue(cs.backgroundColor)) {
+      roles.push('bg');
+    }
+    if (isBlue(cs.color)) {
+      roles.push('fg');
+    }
+    if (isBlue(cs.borderColor)) {
+      roles.push('bc');
+    }
+    if (isBlue(cs.fill)) {
+      roles.push('fl');
+    }
+    if (isBlue(cs.stroke)) {
+      roles.push('st');
+    }
+    var merged = existing.slice();
+    for (var ri = 0; ri < roles.length; ri++) {
+      if (merged.indexOf(roles[ri]) < 0) {
+        merged.push(roles[ri]);
+      }
+    }
+    if (merged.length) {
+      // Inline !important beats every
+      // author stylesheet rule, including
+      // X's hover rules and anything
+      // appended after our own sheet.
+      for (var ai = 0; ai < merged.length;
+        ai++) {
+        var prop = ROLE_PROP[merged[ai]];
+        if (!prop) continue;
+        try {
+          var current = window.getComputedStyle(el)
+            .getPropertyValue(prop);
+          var desired = accentize(current);
+          // Write only on a real change:
+          // the mutation observer re-runs
+          // this synchronously, and a
+          // redundant write would retrigger
+          // it forever.
+          if (el.style.getPropertyValue(prop) !==
+                desired ||
+              el.style.getPropertyPriority(
+                prop) !== 'important') {
+            el.style.setProperty(prop,
+              desired, 'important');
+          }
+        } catch (e) { /* ignore */ }
+      }
+      if (el.getAttribute('data-twui-a') !==
+          merged.join(' ')) {
+        el.setAttribute('data-twui-a',
+          merged.join(' '));
+      }
+      if (tagged.indexOf(el) < 0) {
+        tagged.push(el);
+      }
+    }
+  }
+
+  function scanSubtree(root) {
+    if (!root || root.nodeType !== 1) return;
+    if (document.head &&
+        document.head.contains(root)) return;
+    tagElement(root);
+    var all = root.querySelectorAll
+      ? root.querySelectorAll('*') : [];
+    for (var i = 0; i < all.length; i++) {
+      tagElement(all[i]);
+    }
+  }
+
+  function fullScan() {
+    if (document.body) {
+      scanSubtree(document.body);
+    }
+    report();
+  }
+
+  function untagAll() {
+    for (var i = 0; i < tagged.length; i++) {
+      var el = tagged[i];
+      if (el && el.removeAttribute) {
+        var rolesAttr =
+          el.getAttribute('data-twui-a');
+        if (rolesAttr) {
+          var rs = rolesAttr.split(' ');
+          for (var rj = 0; rj < rs.length;
+            rj++) {
+            var rp = ROLE_PROP[rs[rj]];
+            if (rp) {
+              try {
+                el.style.removeProperty(rp);
+              } catch (e) { /* ignore */ }
+            }
+          }
+        }
+        el.removeAttribute('data-twui-a');
+        if (el.hasAttribute('data-twui-bs')) {
+          el.removeAttribute('data-twui-bs');
+          try {
+            var orig = el.dataset.twuiBsOrig;
+            if (orig) {
+              el.style.setProperty(
+                'box-shadow', orig);
+            } else {
+              el.style.removeProperty(
+                'box-shadow');
+            }
+            delete el.dataset.twuiBsOrig;
+            delete el.dataset.twuiBsBlue;
+          } catch (e) { /* ignore */ }
+        }
+      }
+    }
+    tagged = [];
+  }
+
+  var lastReported = -1;
+
+  function report() {
+    if (tagged.length === lastReported) return;
+    lastReported = tagged.length;
+    post('twui:accent:tagged ' + tagged.length +
+      ' elements');
+  }
+
+  // One-shot diagnosis of the compose
+  // button (the big blue "post" button in
+  // the sidebar): reports each layer's
+  // computed background and tag state.
+  function probe() {
+    try {
+      var a = document.querySelector(
+        'a[href="/compose/post"]');
+      if (!a) {
+        post('twui:accent:probe compose ' +
+          'button not found');
+        return;
+      }
+      var nodes = [a];
+      var kids = a.querySelectorAll('*');
+      for (var i = 0; i < kids.length && i < 5;
+        i++) {
+        nodes.push(kids[i]);
+      }
+      var parts = [];
+      for (var j = 0; j < nodes.length; j++) {
+        var n = nodes[j];
+        var cs = window.getComputedStyle(n);
+        parts.push(j + ':' + n.tagName +
+          ' bg=' + cs.backgroundColor +
+          ' a=' + (n.hasAttribute('data-twui-a')
+            ? n.getAttribute('data-twui-a')
+            : '-'));
+      }
+      post('twui:accent:probe ' +
+        parts.join(' | '));
+      var f = document.querySelector(
+        '[data-testid$="-follow"]');
+      if (f) {
+        var fc = window.getComputedStyle(f);
+        var kid = f.firstElementChild;
+        var kc = kid
+          ? window.getComputedStyle(kid) : null;
+        post('twui:accent:probe follow bg=' +
+          fc.backgroundColor +
+          ' border=' + fc.borderColor +
+          ' shadow=' + fc.boxShadow +
+          ' a=' + (f.hasAttribute('data-twui-a')
+            ? f.getAttribute('data-twui-a')
+            : '-') +
+          (kc
+            ? ' | kid bg=' + kc.backgroundColor +
+              ' border=' + kc.borderColor +
+              ' shadow=' + kc.boxShadow +
+              ' a=' + (kid.hasAttribute(
+                  'data-twui-a')
+                ? kid.getAttribute('data-twui-a')
+                : '-')
+            : ''));
+      }
+    } catch (e) {
+      fail('probe', e);
+    }
+  }
+
+  // ---- generated stylesheet ----
+  function cssText() {
+    var base = rgbStr(accent);
+    var dark = rgbStr([
+      Math.round(accent[0] * 0.9),
+      Math.round(accent[1] * 0.9),
+      Math.round(accent[2] * 0.9)
+    ]);
+    var alpha = 'rgba(' + accent[0] + ', ' +
+      accent[1] + ', ' + accent[2] + ', 0.1)';
+    return [
+      '[data-twui-a~="bg"]' +
+        '{background-color:' + base +
+        ' !important}',
+      '[data-twui-a~="fg"]' +
+        '{color:' + base + ' !important}',
+      '[data-twui-a~="bc"]' +
+        '{border-color:' + base +
+        ' !important}',
+      '[data-twui-a~="fl"]' +
+        '{fill:' + base + ' !important}',
+      '[data-twui-a~="st"]' +
+        '{stroke:' + base + ' !important}',
+      '[style*="background-color: ' + BLUE + '"]' +
+        '{background-color:' + base +
+        ' !important}',
+      '[style*="background-color: rgb(26, 140, 216)"]' +
+        '{background-color:' + dark +
+        ' !important}',
+      '[style*="background-color: rgba(29, 155, 240, 0.1)"]' +
+        '{background-color:' + alpha +
+        ' !important}',
+      '[style*="border-color: ' + BLUE + '"]' +
+        '{border-color:' + base +
+        ' !important}',
+      '[style*="color: ' + BLUE + '"]' +
+        '{color:' + base + ' !important}'
+    ].join('\n');
+  }
+
+  function buildOverrides() {
+    if (!document.head &&
+        !document.documentElement) {
+      // Too early in the document's life;
+      // the DOMContentLoaded pass retries.
+      return;
+    }
+    var el = document.getElementById(
+      'twui-accent-style');
+    if (!el) {
+      el = document.createElement('style');
+      el.id = 'twui-accent-style';
+      (document.head || document.documentElement)
+        .appendChild(el);
+    }
+    var css = cssText();
+    if (el.textContent !== css) {
+      el.textContent = css;
+    }
+    if (document.head &&
+        el.parentNode === document.head &&
+        document.head.lastChild !== el) {
+      document.head.appendChild(el);
+    }
+  }
+
+  function apply(hex) {
+    var c = parse(hex);
+    if (!c) return;
+    accent = c;
+    // Recolor everything already tagged,
+    // in place: the overrides are rewritten
+    // from the old accent to the new one
+    // without ever being removed, so X's
+    // blue never shows through during the
+    // switch (untagging first flashed the
+    // whole page blue for a frame).
+    for (var i = 0; i < tagged.length; i++) {
+      var el = tagged[i];
+      if (!el || !el.isConnected) continue;
+      var rolesAttr = el.getAttribute
+        ? el.getAttribute('data-twui-a') : null;
+      if (rolesAttr) {
+        var rs = rolesAttr.split(' ');
+        for (var j = 0; j < rs.length; j++) {
+          var prop = ROLE_PROP[rs[j]];
+          if (prop) {
+            try {
+              recolorInline(el, prop);
+            } catch (e) { /* ignore */ }
+          }
+        }
+      }
+      if (el.hasAttribute &&
+          el.hasAttribute('data-twui-bs') &&
+          el.dataset.twuiBsBlue) {
+        try {
+          var d = replaceColors(
+            el.dataset.twuiBsBlue);
+          if (el.style.getPropertyValue(
+                'box-shadow') !== d) {
+            el.style.setProperty(
+              'box-shadow', d, 'important');
+          }
+        } catch (e) { /* ignore */ }
+      }
+    }
+    try { buildOverrides(); } catch (e) {
+      fail('build', e);
+    }
+    try { fullScan(); } catch (e) {
+      fail('scan', e);
+    }
+  }
+
+  var saved = null;
+  try {
+    saved = localStorage.getItem(KEY);
+  } catch (e) { /* ignore */ }
+  if (saved && parse(saved)) {
+    accent = parse(saved);
+  }
+  try { buildOverrides(); } catch (e) {
+    fail('build', e);
+  }
+  post('twui:accent:ready');
+
+  function kick() {
+    try { buildOverrides(); } catch (e) {
+      fail('build', e);
+    }
+    try { fullScan(); } catch (e) {
+      fail('scan', e);
+    }
+    // The observer's first start can race
+    // the document's first moments; make
+    // sure it runs, and rescan a few times
+    // while the first screens settle.
+    try { startObserver(); } catch (e) { }
+    setTimeout(function () {
+      try { fullScan(); } catch (e) { }
+    }, 1500);
+    setTimeout(function () {
+      try { fullScan(); } catch (e) { }
+    }, 5000);
+    setTimeout(probe, 3000);
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener(
+      'DOMContentLoaded', kick);
+  } else {
+    kick();
+  }
+
+  // Keep up with the SPA: rescan added or
+  // restyled subtrees, debounced.
+  var pending =
+    typeof Set === 'function' ? new Set() : null;
+  var pendingList = [];
+  var pendingTimer = null;
+
+  function queue(el) {
+    if (!el || el.nodeType !== 1) return;
+    if (pending) {
+      if (pending.has(el)) return;
+      pending.add(el);
+    } else {
+      if (pendingList.indexOf(el) >= 0) return;
+      pendingList.push(el);
+    }
+    if (!pendingTimer) {
+      pendingTimer = setTimeout(flush, 250);
+    }
+  }
+
+  function flush() {
+    pendingTimer = null;
+    var list = pending
+      ? Array.from(pending) : pendingList;
+    if (pending) pending.clear();
+    pendingList = [];
+    for (var i = 0; i < list.length; i++) {
+      var el = list[i];
+      if (el.isConnected) {
+        try { scanSubtree(el); } catch (e) { }
+      }
+    }
+    report();
+  }
+
+  if (typeof MutationObserver === 'function') {
+    var mo = new MutationObserver(function (muts) {
+      for (var i = 0; i < muts.length; i++) {
+        var m = muts[i];
+        if (m.type === 'childList') {
+          for (var j = 0; j < m.addedNodes.length;
+            j++) {
+            queue(m.addedNodes[j]);
+          }
+        } else if (m.type === 'attributes') {
+          var t = m.target;
+          if (t && t.hasAttribute &&
+              (t.hasAttribute('data-twui-a') ||
+               t.hasAttribute('data-twui-bs'))) {
+            // Already tagged: X restyling
+            // the element (e.g. a hover
+            // re-render wiping its inline
+            // style) is repaired right here
+            // in the mutation microtask,
+            // before the wiped state can
+            // paint — no blue flash.
+            try { tagElement(t); } catch (e) { }
+          } else {
+            queue(t);
+          }
+        }
+      }
+    });
+    var observing = false;
+    var startObserver = function () {
+      if (observing) return;
+      if (document.documentElement) {
+        observing = true;
+        mo.observe(document.documentElement, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ['class', 'style']
+        });
+        post('twui:accent:observer on');
+      }
+    };
+    if (document.documentElement) {
+      startObserver();
+    } else {
+      document.addEventListener(
+        'DOMContentLoaded', startObserver);
+    }
+  }
+
+  // Hover and focus change computed
+  // colors without any DOM mutation (a
+  // :hover overlay paints blue only while
+  // hovered), so re-check the hovered
+  // element and its ancestors at that
+  // moment, throttled.
+  var lastHoverScan = 0;
+
+  function onHover(e) {
+    var now = Date.now();
+    if (now - lastHoverScan < 120) return;
+    lastHoverScan = now;
+    var el = e.target;
+    var depth = 0;
+    while (el && el.nodeType === 1 &&
+        depth < 5) {
+      try { tagElement(el); } catch (err) { }
+      el = el.parentElement;
+      depth++;
+    }
+    var t = e.target;
+    if (t && t.nodeType === 1 &&
+        t.getElementsByTagName &&
+        t.getElementsByTagName('*').length <
+          300) {
+      try { scanSubtree(t); } catch (err) { }
+    }
+  }
+
+  document.addEventListener(
+    'mouseover', onHover, true);
+  document.addEventListener(
+    'focusin', onHover, true);
+
+  // Safety net: a slow full rescan for the
+  // first minutes catches anything the
+  // observer missed.
+  var ticks = 0;
+  var timer = setInterval(function () {
+    ticks++;
+    try { fullScan(); } catch (e) {
+      fail('scan', e);
+      clearInterval(timer);
+    }
+    if (ticks > 20) clearInterval(timer);
+  }, 30000);
+
+  window.__twuiSetAccent = function (hex) {
+    try {
+      localStorage.setItem(KEY, hex);
+    } catch (e) { /* ignore */ }
+    apply(hex);
+  };
+})();

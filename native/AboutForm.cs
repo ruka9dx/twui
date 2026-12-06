@@ -23,8 +23,10 @@ namespace Twui
             Color.FromArgb(30, 30, 36);
         private static readonly Color FieldHover =
             Color.FromArgb(43, 43, 51);
-        private static readonly Color Accent =
-            Color.FromArgb(29, 155, 240);
+        private static Color Accent
+        {
+            get { return Theme.Accent; }
+        }
         private static readonly Color Muted =
             Color.FromArgb(165, 165, 175);
 
@@ -40,7 +42,7 @@ namespace Twui
 
         public AboutForm()
         {
-            Text = "バージョン情報";
+            Text = Loc.T("バージョン情報");
             ClientSize = new Size(440, 322);
             StartPosition =
                 FormStartPosition.CenterParent;
@@ -55,6 +57,38 @@ namespace Twui
 
             int version = typeof(AboutForm).Assembly
                 .GetName().Version.Build;
+            // The app icon: the embedded PNG
+            // at full resolution (the exe's
+            // icon frames are too small and
+            // upscale blurry).
+            try
+            {
+                var asm = typeof(AboutForm).Assembly;
+                using (var s = asm
+                    .GetManifestResourceStream(
+                        "twui-icon.png"))
+                {
+                    if (s != null)
+                    {
+                        var pic = new PictureBox
+                        {
+                            Image = new Bitmap(
+                                Image.FromStream(s)),
+                            Location =
+                                new Point(20, 16),
+                            Size =
+                                new Size(64, 64),
+                            SizeMode =
+                                PictureBoxSizeMode
+                                    .StretchImage,
+                            BackColor =
+                                Color.Transparent,
+                        };
+                        Controls.Add(pic);
+                    }
+                }
+            }
+            catch { /* icon is cosmetic */ }
             var title = new Label
             {
                 Text = "twui",
@@ -62,7 +96,7 @@ namespace Twui
                     FontStyle.Bold),
                 ForeColor = Color.White,
                 AutoSize = true,
-                Location = new Point(18, 14),
+                Location = new Point(96, 14),
                 BackColor = Color.Transparent,
             };
             Controls.Add(title);
@@ -72,12 +106,13 @@ namespace Twui
                 Font = new Font(Font, FontStyle.Bold),
                 ForeColor = Accent,
                 AutoSize = true,
-                Location = new Point(20, 58),
+                Location = new Point(98, 58),
                 BackColor = Color.Transparent,
             };
+            _verLabel = ver;
             Controls.Add(ver);
             Controls.Add(MakeLine(
-                "開発: ruka9dx", 92));
+                Loc.T("開発: ruka9dx"), 92));
             Controls.Add(MakeLine(
                 "Control Panel for Twitter v4.99.7 " +
                 "© insin (MIT License)", 118));
@@ -95,11 +130,11 @@ namespace Twui
                 188));
 
             var updateBtn = new PanelButton(
-                "アップデートを確認");
+                Loc.T("アップデートを確認"));
             updateBtn.Location = new Point(20, 226);
             updateBtn.Clicked += (s, e) =>
             {
-                SetUpdateStatus("確認中…");
+                SetUpdateStatus(Loc.T("確認中…"));
                 if (CheckUpdate != null) CheckUpdate();
             };
             Controls.Add(updateBtn);
@@ -112,6 +147,13 @@ namespace Twui
                 BackColor = Color.Transparent,
             };
             Controls.Add(_updateStatus);
+        }
+
+        // Re-texts this form in the new
+        // Loc.Current language.
+        public void Relocalize(string oldLang)
+        {
+            Loc.RelocalizeTree(this, oldLang);
         }
 
         public void SetUpdateStatus(string text)
@@ -134,6 +176,29 @@ namespace Twui
             };
         }
 
+        private readonly
+            System.Collections.Generic
+            .List<LinkLabel> _links =
+            new System.Collections.Generic
+            .List<LinkLabel>();
+        private Label _verLabel;
+
+        // Re-colors the version label and the
+        // links after an accent change.
+        public void ApplyAccent()
+        {
+            if (_verLabel != null)
+            {
+                _verLabel.ForeColor = Accent;
+            }
+            foreach (var link in _links)
+            {
+                link.LinkColor = Accent;
+                link.ActiveLinkColor = Accent;
+                link.VisitedLinkColor = Accent;
+            }
+        }
+
         private LinkLabel MakeLink(
             string text, string url, int y)
         {
@@ -147,6 +212,7 @@ namespace Twui
                 ActiveLinkColor = Accent,
                 VisitedLinkColor = Accent,
             };
+            _links.Add(link);
             link.LinkClicked += (s, e) =>
             {
                 try

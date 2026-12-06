@@ -1,0 +1,515 @@
+// UI language for twui's own chrome (the main
+// window's floating buttons, the preferences
+// window, the about page, dialogs). The CPT
+// settings items keep the labels from the CPT
+// metadata — those are the extension's own
+// strings, not twui's.
+//
+// Keys are the Japanese source strings; a
+// missing translation falls back to Japanese.
+// Controls read their text at construction
+// time, so a language change rebuilds the
+// windows (the preferences forms are recreated
+// on the next open; see MainForm).
+using System.Collections.Generic;
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace Twui
+{
+    // The app's accent color, shared by every
+    // window (the loading bar, download
+    // progress, the about page's version and
+    // links). Set from the saved setting at
+    // startup and whenever it changes.
+    internal static class Theme
+    {
+        public static Color Accent =
+            Color.FromArgb(29, 155, 240);
+
+        public static void Set(string hex)
+        {
+            if (IsValidHex(hex))
+            {
+                Accent = ColorTranslator
+                    .FromHtml(hex);
+            }
+        }
+
+        public static bool IsValidHex(string hex)
+        {
+            if (hex == null || hex.Length != 7 ||
+                hex[0] != '#')
+            {
+                return false;
+            }
+            for (int i = 1; i < 7; i++)
+            {
+                char c = hex[i];
+                bool ok = (c >= '0' && c <= '9') ||
+                    (c >= 'a' && c <= 'f') ||
+                    (c >= 'A' && c <= 'F');
+                if (!ok) return false;
+            }
+            return true;
+        }
+
+        public static string ToHex(Color c)
+        {
+            return string.Format(
+                "#{0:X2}{1:X2}{2:X2}",
+                c.R, c.G, c.B);
+        }
+    }
+
+    internal static class Loc
+    {
+        // "ja", "en" or "ko".
+        public static string Current = "ja";
+
+        public static string T(string ja)
+        {
+            if (Current == "en")
+            {
+                string v;
+                return En.TryGetValue(ja, out v)
+                    ? v : ja;
+            }
+            if (Current == "ko")
+            {
+                string v;
+                return Ko.TryGetValue(ja, out v)
+                    ? v : ja;
+            }
+            return ja;
+        }
+
+        // Re-texts a whole control tree after
+        // the language changed: each control's
+        // current text is mapped back to its
+        // Japanese key through the old
+        // language's table, then re-translated
+        // with the new Current. Strings that
+        // are not known keys (paths, CPT item
+        // labels, numbers) are left alone, so
+        // windows never need to close or be
+        // rebuilt for a language change.
+        public static void RelocalizeTree(
+            Control root, string oldLang)
+        {
+            ApplyText(root, oldLang);
+            foreach (Control child in root.Controls)
+            {
+                RelocalizeTree(child, oldLang);
+            }
+        }
+
+        private static void ApplyText(
+            Control control, string oldLang)
+        {
+            string text = control.Text;
+            if (string.IsNullOrEmpty(text))
+            {
+                return;
+            }
+            string key;
+            if (oldLang == "en")
+            {
+                key = ReverseLookup(En, text);
+                if (key == null) return;
+            }
+            else if (oldLang == "ko")
+            {
+                key = ReverseLookup(Ko, text);
+                if (key == null) return;
+            }
+            else
+            {
+                // From Japanese the text IS the
+                // key; only re-text known keys.
+                if (!En.ContainsKey(text) &&
+                    !Ko.ContainsKey(text))
+                {
+                    return;
+                }
+                key = text;
+            }
+            control.Text = T(key);
+        }
+
+        private static string ReverseLookup(
+            Dictionary<string, string> table,
+            string value)
+        {
+            foreach (var pair in table)
+            {
+                if (pair.Value == value)
+                {
+                    return pair.Key;
+                }
+            }
+            return null;
+        }
+
+        private static readonly
+            Dictionary<string, string> En =
+            new Dictionary<string, string>
+        {
+            { "設定", "Settings" },
+            { "環境設定", "Settings" },
+            { "一般", "General" },
+            { "画面", "Display" },
+            { "ダウンロード", "Downloads" },
+            { "バージョン情報", "About" },
+            { "全般", "General" },
+            { "起動時にアップデートを確認する",
+                "Check for updates on startup" },
+            { "言語", "Language" },
+            { "フォルダー", "Folders" },
+            { "アプリのフォルダー", "App folder" },
+            { "データフォルダー", "Data folder" },
+            { "データフォルダーにはプロファイル" +
+                "（ログイン情報）と設定の保存先が" +
+                "入っています。",
+                "The data folder holds your " +
+                "profile (sign-in info) and " +
+                "settings." },
+            { "開く", "Open" },
+            { "設定ウィンドウ", "Settings window" },
+            { "中央に固定" +
+                "（外側をクリックすると閉じる）",
+                "Fixed in the center (click " +
+                "outside to close)" },
+            { "ウィンドウ（移動できる）",
+                "Window (movable)" },
+            { "次に開いたときから" +
+                "適用されます。",
+                "Applies from the next time " +
+                "you open it." },
+            { "大きさ", "Size" },
+            { "小", "Small" },
+            { "中", "Medium" },
+            { "大", "Large" },
+            { "リセット", "Reset" },
+            { "プロファイルと設定をすべて" +
+                "削除して初期状態に戻します。\n" +
+                "リセット前にエクスポートしておくと、" +
+                "現在の設定（Control Panel for " +
+                "Twitter の設定とログイン情報を" +
+                "含む）を丸ごと復元できます。",
+                "Deletes your profile and all " +
+                "settings, back to a fresh " +
+                "state.\nExport first and you " +
+                "can restore everything as it " +
+                "is now (including Control " +
+                "Panel for Twitter settings " +
+                "and sign-in info)." },
+            { "設定をエクスポート",
+                "Export settings" },
+            { "設定をインポート",
+                "Import settings" },
+            { "プロファイルと設定をリセット",
+                "Reset profile and settings" },
+            { "プロファイルと設定をすべて削除して" +
+                "初期状態に戻します。\n" +
+                "ログインし直しになります。" +
+                "twui は終了します。",
+                "This deletes your profile and " +
+                "all settings and returns to a " +
+                "fresh state.\nYou will need " +
+                "to sign in again. twui will " +
+                "exit." },
+            { "エクスポート", "Export" },
+            { "エクスポート失敗", "Export failed" },
+            { "インポート", "Import" },
+            { "インポート失敗", "Import failed" },
+            { "設定を書き出しました。",
+                "Settings exported." },
+            { "設定を読み込みました。\n" +
+                "ズームなど一部の設定は再起動後に" +
+                "反映されます。",
+                "Settings imported.\nSome " +
+                "settings, such as zoom, apply " +
+                "after a restart." },
+            { "設定とログイン情報を" +
+                "読み込みました。\n" +
+                "ズームなど一部の設定は再起動後に" +
+                "反映されます。",
+                "Settings and sign-in info " +
+                "imported.\nSome settings, " +
+                "such as zoom, apply after a " +
+                "restart." },
+            { "twui の設定バックアップでは" +
+                "ないようです。",
+                "This doesn't look like a twui " +
+                "settings backup." },
+            { "JSON ファイル (*.json)|*.json",
+                "JSON file (*.json)|*.json" },
+            { "表示", "Display" },
+            { "ズーム倍率", "Zoom level" },
+            { "ページ全体の表示倍率です。" +
+                "その場で反映されます。",
+                "Zoom for the whole page. " +
+                "Applies immediately." },
+            { "保存先", "Save location" },
+            { "保存先フォルダーを指定する",
+                "Use a fixed folder" },
+            { "毎回保存先を決める",
+                "Ask every time" },
+            { "ダウンロードの保存先フォルダー",
+                "Download folder" },
+            { "変更...", "Change..." },
+            { "（既定）", "(default)" },
+            { "ファイル名", "File name" },
+            { "IDの末尾6桁",
+                "Last 6 digits of the ID" },
+            { "ID全文", "Full ID" },
+            { "IDなし", "No ID" },
+            { "例: ", "Example: " },
+            { "アップデートを確認",
+                "Check for updates" },
+            { "確認中…", "Checking…" },
+            { "開発: ruka9dx",
+                "Developed by ruka9dx" },
+            { "{0}件の設定を読み込んで" +
+                "反映しました。",
+                "Imported and applied {0} " +
+                "settings." },
+            { "ダウンロード中…", "Downloading…" },
+            { "メディアが見つかりませんでした",
+                "No media found." },
+            { "スキップ: ", "Skipped: " },
+            { "✗ 失敗: ", "✗ Failed: " },
+            { "ダウンロードしてインストール",
+                "Download and install" },
+            { "アップデート", "Update" },
+            { "環境設定を開けませんでした。",
+                "Couldn't open Settings." },
+            { "保存先を選択",
+                "Choose save location" },
+            { "すべてのファイル|*.*",
+                "All files|*.*" },
+            { "最新版です (vbeta-{0})",
+                "You're up to date (vbeta-{0})" },
+            { "ツイートのダウンロードボタン" +
+                "から保存されます。画像は原寸、" +
+                "動画は取得できた中で最も" +
+                "高画質のものです。",
+                "Saved from the download " +
+                "button on a tweet. Images are " +
+                "original size; videos are the " +
+                "highest quality available." },
+            { "新しいバージョンがあります",
+                "A new version is available" },
+            { "確認できませんでした",
+                "Couldn't check for updates." },
+            { "アクセントカラー", "Accent color" },
+            { "カスタム...", "Custom..." },
+            { "Control Panel for Twitter 設定",
+                "Control Panel for Twitter " +
+                "Settings" },
+            { "Control Panel for Twitter " +
+                "を有効にする",
+                "Enable Control Panel for " +
+                "Twitter" },
+            { "設定を検索", "Search settings" },
+            { "最新のリリースが" +
+                "見つかりませんでした",
+                "No releases were found." },
+            { "twui vbeta-{0} " +
+                "が公開されています。\n" +
+                "ダウンロードしてインストール" +
+                "しますか？（twui は終了します）",
+                "twui vbeta-{0} is out.\n" +
+                "Download and install it? " +
+                "(twui will exit)" },
+            { "WebView2の初期化に失敗しました。\n" +
+                "Python版など他のtwuiが" +
+                "起動中の場合は、" +
+                "全部閉じてから起動し直して" +
+                "ください。\n\n",
+                "WebView2 failed to start.\n" +
+                "If another twui (such as the " +
+                "Python version) is running, " +
+                "close all of them and start " +
+                "again.\n\n" },
+            { "閉じる", "Close" },
+        };
+
+        private static readonly
+            Dictionary<string, string> Ko =
+            new Dictionary<string, string>
+        {
+            { "設定", "설정" },
+            { "環境設定", "설정" },
+            { "一般", "일반" },
+            { "画面", "화면" },
+            { "ダウンロード", "다운로드" },
+            { "バージョン情報", "버전 정보" },
+            { "全般", "일반" },
+            { "起動時にアップデートを確認する",
+                "시작 시 업데이트 확인" },
+            { "言語", "언어" },
+            { "フォルダー", "폴더" },
+            { "アプリのフォルダー", "앱 폴더" },
+            { "データフォルダー", "데이터 폴더" },
+            { "データフォルダーにはプロファイル" +
+                "（ログイン情報）と設定の保存先が" +
+                "入っています。",
+                "데이터 폴더에는 프로필(로그인 " +
+                "정보)과 설정이 저장됩니다." },
+            { "開く", "열기" },
+            { "設定ウィンドウ", "설정 창" },
+            { "中央に固定" +
+                "（外側をクリックすると閉じる）",
+                "중앙에 고정 (바깥쪽을 클릭하면 " +
+                "닫힘)" },
+            { "ウィンドウ（移動できる）",
+                "창 (이동 가능)" },
+            { "次に開いたときから" +
+                "適用されます。",
+                "다음에 열 때부터 적용됩니다." },
+            { "大きさ", "크기" },
+            { "小", "작게" },
+            { "中", "보통" },
+            { "大", "크게" },
+            { "リセット", "초기화" },
+            { "プロファイルと設定をすべて" +
+                "削除して初期状態に戻します。\n" +
+                "リセット前にエクスポートしておくと、" +
+                "現在の設定（Control Panel for " +
+                "Twitter の設定とログイン情報を" +
+                "含む）を丸ごと復元できます。",
+                "프로필과 설정을 모두 삭제하고 " +
+                "초기 상태로 되돌립니다.\n" +
+                "초기화 전에 내보내 두면 현재 " +
+                "설정(Control Panel for Twitter " +
+                "설정과 로그인 정보 포함)을 " +
+                "그대로 복원할 수 있습니다." },
+            { "設定をエクスポート",
+                "설정 내보내기" },
+            { "設定をインポート",
+                "설정 가져오기" },
+            { "プロファイルと設定をリセット",
+                "프로필과 설정 초기화" },
+            { "プロファイルと設定をすべて削除して" +
+                "初期状態に戻します。\n" +
+                "ログインし直しになります。" +
+                "twui は終了します。",
+                "프로필과 설정을 모두 삭제하고 " +
+                "초기 상태로 되돌립니다.\n다시 " +
+                "로그인해야 합니다. twui가 " +
+                "종료됩니다." },
+            { "エクスポート", "내보내기" },
+            { "エクスポート失敗", "내보내기 실패" },
+            { "インポート", "가져오기" },
+            { "インポート失敗", "가져오기 실패" },
+            { "設定を書き出しました。",
+                "설정을 내보냈습니다." },
+            { "設定を読み込みました。\n" +
+                "ズームなど一部の設定は再起動後に" +
+                "反映されます。",
+                "설정을 가져왔습니다.\n확대/축소 " +
+                "등 일부 설정은 다시 시작한 뒤에 " +
+                "적용됩니다." },
+            { "設定とログイン情報を" +
+                "読み込みました。\n" +
+                "ズームなど一部の設定は再起動後に" +
+                "反映されます。",
+                "설정과 로그인 정보를 " +
+                "가져왔습니다.\n확대/축소 등 " +
+                "일부 설정은 다시 시작한 뒤에 " +
+                "적용됩니다." },
+            { "twui の設定バックアップでは" +
+                "ないようです。",
+                "twui 설정 백업 파일이 아닌 것 " +
+                "같습니다." },
+            { "JSON ファイル (*.json)|*.json",
+                "JSON 파일 (*.json)|*.json" },
+            { "表示", "표시" },
+            { "ズーム倍率", "확대/축소 비율" },
+            { "ページ全体の表示倍率です。" +
+                "その場で反映されます。",
+                "페이지 전체의 표시 배율입니다. " +
+                "바로 적용됩니다." },
+            { "保存先", "저장 위치" },
+            { "保存先フォルダーを指定する",
+                "저장 폴더 지정" },
+            { "毎回保存先を決める",
+                "매번 저장 위치 묻기" },
+            { "ダウンロードの保存先フォルダー",
+                "다운로드 저장 폴더" },
+            { "変更...", "변경..." },
+            { "（既定）", "(기본값)" },
+            { "ファイル名", "파일 이름" },
+            { "IDの末尾6桁", "ID 끝 6자리" },
+            { "ID全文", "ID 전체" },
+            { "IDなし", "ID 없음" },
+            { "例: ", "예: " },
+            { "アップデートを確認",
+                "업데이트 확인" },
+            { "確認中…", "확인 중…" },
+            { "開発: ruka9dx", "개발: ruka9dx" },
+            { "{0}件の設定を読み込んで" +
+                "反映しました。",
+                "설정 {0}개를 가져와서 " +
+                "적용했습니다." },
+            { "ダウンロード中…", "다운로드 중…" },
+            { "メディアが見つかりませんでした",
+                "미디어를 찾을 수 없었습니다." },
+            { "スキップ: ", "건너뜀: " },
+            { "✗ 失敗: ", "✗ 실패: " },
+            { "ダウンロードしてインストール",
+                "다운로드하여 설치" },
+            { "アップデート", "업데이트" },
+            { "環境設定を開けませんでした。",
+                "설정을 열 수 없었습니다." },
+            { "保存先を選択", "저장 위치 선택" },
+            { "すべてのファイル|*.*",
+                "모든 파일|*.*" },
+            { "最新版です (vbeta-{0})",
+                "최신 버전입니다 (vbeta-{0})" },
+            { "ツイートのダウンロードボタン" +
+                "から保存されます。画像は原寸、" +
+                "動画は取得できた中で最も" +
+                "高画質のものです。",
+                "트윗의 다운로드 버튼으로 " +
+                "저장됩니다. 이미지는 원본 크기, " +
+                "동영상은 가져올 수 있는 가장 " +
+                "높은 화질입니다." },
+            { "新しいバージョンがあります",
+                "새 버전이 있습니다" },
+            { "確認できませんでした",
+                "업데이트를 확인할 수 없었습니다." },
+            { "アクセントカラー", "강조 색상" },
+            { "カスタム...", "사용자 지정..." },
+            { "Control Panel for Twitter 設定",
+                "Control Panel for Twitter 설정" },
+            { "Control Panel for Twitter " +
+                "を有効にする",
+                "Control Panel for Twitter " +
+                "활성화" },
+            { "設定を検索", "설정 검색" },
+            { "最新のリリースが" +
+                "見つかりませんでした",
+                "릴리스를 찾을 수 없었습니다." },
+            { "twui vbeta-{0} " +
+                "が公開されています。\n" +
+                "ダウンロードしてインストール" +
+                "しますか？（twui は終了します）",
+                "twui vbeta-{0}가 공개되었습니다.\n" +
+                "다운로드하여 설치할까요? " +
+                "(twui가 종료됩니다)" },
+            { "WebView2の初期化に失敗しました。\n" +
+                "Python版など他のtwuiが" +
+                "起動中の場合は、" +
+                "全部閉じてから起動し直して" +
+                "ください。\n\n",
+                "WebView2 초기화에 실패했습니다.\n" +
+                "Python 버전 등 다른 twui가 " +
+                "실행 중이면 모두 닫고 다시 " +
+                "시작하세요.\n\n" },
+            { "閉じる", "닫기" },
+        };
+    }
+}

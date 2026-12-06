@@ -35,8 +35,10 @@ namespace Twui
             Color.FromArgb(20, 20, 25);
         private static readonly Color Field =
             Color.FromArgb(30, 30, 36);
-        private static readonly Color Accent =
-            Color.FromArgb(29, 155, 240);
+        private static Color Accent
+        {
+            get { return Theme.Accent; }
+        }
         private static readonly Color Muted =
             Color.FromArgb(165, 165, 175);
 
@@ -93,6 +95,25 @@ namespace Twui
         private readonly Func<
             List<Dictionary<string, object>>, Task>
             _importCookies;
+        // Told when the UI language changes, so
+        // the host can re-text its own chrome and
+        // this window in place (it stays open).
+        private readonly Action _languageChanged;
+        // Told when the accent color changes,
+        // so the host can apply it to the live
+        // chrome.
+        private readonly Action _accentChanged;
+        private System.Collections.Generic
+            .List<System.Collections.Generic
+            .KeyValuePair<string, Label>>
+            _swatchChecks;
+        private PictureBox _titleIcon;
+        // The downloads page's dynamic labels,
+        // refreshed on a language change (their
+        // text is computed, not a plain key).
+        private Label _dlPathLabel;
+        private AppSettings _dlSettings;
+        private Action _refreshDlPreview;
         private readonly Panel _generalPage;
         private readonly Panel _displayPage;
         private readonly Panel _downloadsPage;
@@ -118,13 +139,17 @@ namespace Twui
                 List<Dictionary<string, object>>>>
                 exportCookies,
             Func<List<Dictionary<string, object>>,
-                Task> importCookies)
+                Task> importCookies,
+            Action languageChanged,
+            Action accentChanged)
         {
             _cpt = cpt;
             _about = about;
             _exportCookies = exportCookies;
             _importCookies = importCookies;
-            Text = "環境設定";
+            _languageChanged = languageChanged;
+            _accentChanged = accentChanged;
+            Text = Loc.T("環境設定");
             // The gear mark, same as the CPT settings
             // form uses for its own window icon.
             try { Icon = SettingsForm.GearIcon(); }
@@ -157,21 +182,21 @@ namespace Twui
                 BackColor = Card,
             };
             _navGeneral = MakeNavItem(
-                "一般", 12, out _navGeneralLabel);
+                Loc.T("一般"), 12, out _navGeneralLabel);
             _navGeneral.Click +=
                 (s, e) => ShowPage(0);
             _navGeneralLabel.Click +=
                 (s, e) => ShowPage(0);
             side.Controls.Add(_navGeneral);
             _navDisplay = MakeNavItem(
-                "画面", 52, out _navDisplayLabel);
+                Loc.T("画面"), 52, out _navDisplayLabel);
             _navDisplay.Click +=
                 (s, e) => ShowPage(1);
             _navDisplayLabel.Click +=
                 (s, e) => ShowPage(1);
             side.Controls.Add(_navDisplay);
             _navDownloads = MakeNavItem(
-                "ダウンロード", 92,
+                Loc.T("ダウンロード"), 92,
                 out _navDownloadsLabel);
             _navDownloads.Click +=
                 (s, e) => ShowPage(2);
@@ -187,7 +212,7 @@ namespace Twui
                 (s, e) => ShowPage(3);
             side.Controls.Add(_navCpt);
             _navAbout = MakeNavItem(
-                "バージョン情報", 172,
+                Loc.T("バージョン情報"), 172,
                 out _navAboutLabel);
             _navAbout.Click +=
                 (s, e) => ShowPage(4);
@@ -244,7 +269,7 @@ namespace Twui
                 BackColor = Card,
                 Visible = false,
             };
-            var titleIcon = new PictureBox
+            _titleIcon = new PictureBox
             {
                 Location = new Point(12, 11),
                 Size = new Size(16, 16),
@@ -253,14 +278,14 @@ namespace Twui
             };
             try
             {
-                titleIcon.Image = SettingsForm
-                    .GearIcon().ToBitmap();
+                _titleIcon.Image = SettingsForm
+                    .GearBitmap(Theme.Accent);
             }
             catch { /* icon is cosmetic */ }
-            _titleBar.Controls.Add(titleIcon);
+            _titleBar.Controls.Add(_titleIcon);
             var titleLabel = new Label
             {
-                Text = "環境設定",
+                Text = Loc.T("環境設定"),
                 ForeColor = Color.White,
                 AutoSize = true,
                 Location = new Point(36, 11),
@@ -303,7 +328,7 @@ namespace Twui
                 (s, e) => titleDrag(s, e);
             titleLabel.MouseDown +=
                 (s, e) => titleDrag(s, e);
-            titleIcon.MouseDown +=
+            _titleIcon.MouseDown +=
                 (s, e) => titleDrag(s, e);
             Controls.Add(_titleBar);
 
@@ -643,6 +668,25 @@ namespace Twui
 
         // Used by the host before showing: snap
         // to the saved preset.
+        // Re-texts this window (and the
+        // downloads page's computed labels) in
+        // the new Loc.Current language, without
+        // closing anything.
+        public void Relocalize(string oldLang)
+        {
+            Loc.RelocalizeTree(this, oldLang);
+            if (_dlPathLabel != null &&
+                _dlSettings != null)
+            {
+                _dlPathLabel.Text =
+                    ShownDownloadDir(_dlSettings);
+            }
+            if (_refreshDlPreview != null)
+            {
+                _refreshDlPreview();
+            }
+        }
+
         public void SetSizePreset(string key)
         {
             Size = PresetSize(key);
@@ -782,8 +826,11 @@ namespace Twui
             return panel;
         }
 
+        private int _currentPage;
+
         private void ShowPage(int page)
         {
+            _currentPage = page;
             _generalPage.Visible = page == 0;
             _displayPage.Visible = page == 1;
             _downloadsPage.Visible = page == 2;
@@ -821,11 +868,21 @@ namespace Twui
             }
         }
 
+        private static Color Blend(
+            Color a, Color b, double t)
+        {
+            return Color.FromArgb(
+                (int)(a.R + (b.R - a.R) * t),
+                (int)(a.G + (b.G - a.G) * t),
+                (int)(a.B + (b.B - a.B) * t));
+        }
+
         private static void StyleNav(
             Panel panel, Label label, bool selected)
         {
             panel.BackColor = selected
-                ? Field : Color.Transparent;
+                ? Blend(Field, Accent, 0.38)
+                : Color.Transparent;
             label.ForeColor = selected
                 ? Color.White : Muted;
             label.Font = new Font(
@@ -850,7 +907,7 @@ namespace Twui
 
             var generalHeading = new Label
             {
-                Text = "全般",
+                Text = Loc.T("全般"),
                 Font = new Font(Font, FontStyle.Bold),
                 ForeColor = Color.White,
                 AutoSize = true,
@@ -858,9 +915,9 @@ namespace Twui
                 BackColor = Color.Transparent,
             };
             page.Controls.Add(generalHeading);
-            var updateBox = new CheckBox
+            var updateBox = new AccentCheckBox
             {
-                Text = "起動時にアップデートを確認する",
+                Text = Loc.T("起動時にアップデートを確認する"),
                 ForeColor = Color.White,
                 BackColor = Color.Transparent,
                 AutoSize = true,
@@ -879,28 +936,84 @@ namespace Twui
             };
             page.Controls.Add(updateBox);
 
+            // UI language. The radios live in
+            // their own panel (radio grouping
+            // follows the container). Picking one
+            // saves immediately; the host re-texts
+            // the windows in place (nothing
+            // closes) and reloads the page in
+            // the new language.
+            var langLabel = new Label
+            {
+                Text = Loc.T("言語"),
+                ForeColor = Color.White,
+                AutoSize = true,
+                Location = new Point(20, 84),
+                BackColor = Color.Transparent,
+            };
+            page.Controls.Add(langLabel);
+            var langPanel = new Panel
+            {
+                Location = new Point(100, 78),
+                Size = new Size(340, 28),
+                BackColor = Color.Transparent,
+            };
+            string[] langKeys = { "ja", "en", "ko" };
+            string[] langNames =
+                { "日本語", "English", "한국어" };
+            for (int i = 0; i < langKeys.Length; i++)
+            {
+                string key = langKeys[i];
+                var opt = new AccentRadioButton
+                {
+                    Text = langNames[i],
+                    ForeColor = Color.White,
+                    BackColor = Color.Transparent,
+                    AutoSize = true,
+                    Location = new Point(i * 96, 4),
+                    Checked =
+                        settings.Language == key,
+                };
+                opt.CheckedChanged += (s, e) =>
+                {
+                    if (!opt.Checked) return;
+                    settings.Language = key;
+                    if (saveSettings != null)
+                    {
+                        saveSettings();
+                    }
+                    if (_languageChanged != null)
+                    {
+                        _languageChanged();
+                    }
+                };
+                langPanel.Controls.Add(opt);
+            }
+            page.Controls.Add(langPanel);
+
             var heading = new Label
             {
-                Text = "フォルダー",
+                Text = Loc.T("フォルダー"),
                 Font = new Font(Font, FontStyle.Bold),
                 ForeColor = Color.White,
                 AutoSize = true,
-                Location = new Point(20, 96),
+                Location = new Point(20, 134),
                 BackColor = Color.Transparent,
             };
             page.Controls.Add(heading);
             AddFolderRow(page,
-                "アプリのフォルダー", appDir, 132);
+                Loc.T("アプリのフォルダー"), appDir, 170);
             AddFolderRow(page,
-                "データフォルダー", stateDir, 204);
+                Loc.T("データフォルダー"), stateDir, 242);
             var note = new Label
             {
-                Text = "データフォルダーにはプロファイル" +
+                Text = Loc.T(
+                    "データフォルダーにはプロファイル" +
                     "（ログイン情報）と設定の保存先が" +
-                    "入っています。",
+                    "入っています。"),
                 ForeColor = Muted,
                 AutoSize = false,
-                Location = new Point(20, 280),
+                Location = new Point(20, 318),
                 Size = new Size(560, 36),
                 BackColor = Color.Transparent,
             };
@@ -908,32 +1021,32 @@ namespace Twui
 
             var styleHeading = new Label
             {
-                Text = "設定ウィンドウ",
+                Text = Loc.T("設定ウィンドウ"),
                 Font = new Font(Font, FontStyle.Bold),
                 ForeColor = Color.White,
                 AutoSize = true,
-                Location = new Point(20, 336),
+                Location = new Point(20, 374),
                 BackColor = Color.Transparent,
             };
             page.Controls.Add(styleHeading);
-            var overlayOpt = new RadioButton
+            var overlayOpt = new AccentRadioButton
             {
-                Text = "中央に固定" +
-                    "（外側をクリックすると閉じる）",
+                Text = Loc.T("中央に固定" +
+                    "（外側をクリックすると閉じる）"),
                 ForeColor = Color.White,
                 BackColor = Color.Transparent,
                 AutoSize = true,
-                Location = new Point(20, 372),
+                Location = new Point(20, 410),
                 Checked =
                     settings.PrefsStyle != "window",
             };
-            var windowOpt = new RadioButton
+            var windowOpt = new AccentRadioButton
             {
-                Text = "ウィンドウ（移動できる）",
+                Text = Loc.T("ウィンドウ（移動できる）"),
                 ForeColor = Color.White,
                 BackColor = Color.Transparent,
                 AutoSize = true,
-                Location = new Point(20, 400),
+                Location = new Point(20, 438),
                 Checked =
                     settings.PrefsStyle == "window",
             };
@@ -959,11 +1072,11 @@ namespace Twui
             };
             var styleNote = new Label
             {
-                Text = "次に開いたときから" +
-                    "適用されます。",
+                Text = Loc.T("次に開いたときから" +
+                    "適用されます。"),
                 ForeColor = Muted,
                 AutoSize = true,
-                Location = new Point(20, 432),
+                Location = new Point(20, 470),
                 BackColor = Color.Transparent,
             };
             page.Controls.Add(styleNote);
@@ -976,33 +1089,34 @@ namespace Twui
             // children of the page.
             var sizeLabel = new Label
             {
-                Text = "大きさ",
+                Text = Loc.T("大きさ"),
                 ForeColor = Color.White,
                 AutoSize = true,
-                Location = new Point(20, 460),
+                Location = new Point(20, 498),
                 BackColor = Color.Transparent,
             };
             page.Controls.Add(sizeLabel);
             var sizePanel = new Panel
             {
-                Location = new Point(76, 454),
-                Size = new Size(230, 28),
+                Location = new Point(76, 492),
+                Size = new Size(340, 28),
                 BackColor = Color.Transparent,
             };
             string[] sizeKeys =
                 { "small", "medium", "large" };
             string[] sizeNames =
-                { "小", "中", "大" };
+                { Loc.T("小"), Loc.T("中"),
+                    Loc.T("大") };
             for (int i = 0; i < sizeKeys.Length; i++)
             {
                 string key = sizeKeys[i];
-                var opt = new RadioButton
+                var opt = new AccentRadioButton
                 {
                     Text = sizeNames[i],
                     ForeColor = Color.White,
                     BackColor = Color.Transparent,
                     AutoSize = true,
-                    Location = new Point(i * 56, 4),
+                    Location = new Point(i * 96, 4),
                     Checked =
                         settings.PrefsSize == key,
                 };
@@ -1031,38 +1145,39 @@ namespace Twui
             // while the app runs).
             var resetHeading = new Label
             {
-                Text = "リセット",
+                Text = Loc.T("リセット"),
                 Font = new Font(Font, FontStyle.Bold),
                 ForeColor = Color.White,
                 AutoSize = true,
-                Location = new Point(20, 500),
+                Location = new Point(20, 538),
                 BackColor = Color.Transparent,
             };
             page.Controls.Add(resetHeading);
             var resetNote = new Label
             {
-                Text = "プロファイルと設定をすべて" +
+                Text = Loc.T(
+                    "プロファイルと設定をすべて" +
                     "削除して初期状態に戻します。\n" +
                     "リセット前にエクスポートしておくと、" +
                     "現在の設定（Control Panel for " +
                     "Twitter の設定とログイン情報を" +
-                    "含む）を丸ごと復元できます。",
+                    "含む）を丸ごと復元できます。"),
                 ForeColor = Muted,
                 AutoSize = false,
-                Location = new Point(20, 528),
+                Location = new Point(20, 566),
                 Size = new Size(560, 54),
                 BackColor = Color.Transparent,
             };
             page.Controls.Add(resetNote);
             var exportBtn = new Button
             {
-                Text = "設定をエクスポート",
+                Text = Loc.T("設定をエクスポート"),
                 Width = 190,
                 Height = 30,
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Field,
                 ForeColor = Color.White,
-                Location = new Point(20, 590),
+                Location = new Point(20, 628),
             };
             exportBtn.FlatAppearance.BorderSize = 0;
             exportBtn.Click += async (s, e) =>
@@ -1070,13 +1185,13 @@ namespace Twui
             page.Controls.Add(exportBtn);
             var importBtn = new Button
             {
-                Text = "設定をインポート",
+                Text = Loc.T("設定をインポート"),
                 Width = 190,
                 Height = 30,
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Field,
                 ForeColor = Color.White,
-                Location = new Point(222, 590),
+                Location = new Point(222, 628),
             };
             importBtn.FlatAppearance.BorderSize = 0;
             importBtn.Click += async (s, e) =>
@@ -1095,29 +1210,39 @@ namespace Twui
                     settings.PrefsStyle != "window";
                 windowOpt.Checked =
                     settings.PrefsStyle == "window";
+                if (settings.Language != Loc.Current &&
+                    _languageChanged != null)
+                {
+                    _languageChanged();
+                }
+                if (_accentChanged != null)
+                {
+                    _accentChanged();
+                }
             };
             page.Controls.Add(importBtn);
             var resetBtn = new Button
             {
-                Text = "プロファイルと設定をリセット",
+                Text = Loc.T("プロファイルと設定をリセット"),
                 Width = 230,
                 Height = 30,
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Field,
                 ForeColor =
                     Color.FromArgb(244, 33, 46),
-                Location = new Point(20, 632),
+                Location = new Point(20, 670),
             };
             resetBtn.FlatAppearance.BorderSize = 0;
             resetBtn.Click += (s, e) =>
             {
                 var result = MessageBox.Show(
                     this,
+                    Loc.T(
                     "プロファイルと設定をすべて削除して" +
                     "初期状態に戻します。\n" +
                     "ログインし直しになります。" +
-                    "twui は終了します。",
-                    "リセット",
+                    "twui は終了します。"),
+                    Loc.T("リセット"),
                     MessageBoxButtons.OKCancel,
                     MessageBoxIcon.Warning);
                 if (result == DialogResult.OK &&
@@ -1138,11 +1263,11 @@ namespace Twui
         {
             using (var dialog = new SaveFileDialog
             {
-                Filter = "JSON ファイル (*.json)|*.json",
+                Filter = Loc.T("JSON ファイル (*.json)|*.json"),
                 FileName = "twui-settings-" +
                     DateTime.Now.ToString("yyyyMMdd") +
                     ".json",
-                Title = "設定をエクスポート",
+                Title = Loc.T("設定をエクスポート"),
             })
             {
                 if (dialog.ShowDialog(this) !=
@@ -1187,8 +1312,8 @@ namespace Twui
                         new UTF8Encoding(false));
                     MessageBox.Show(
                         this,
-                        "設定を書き出しました。",
-                        "エクスポート",
+                        Loc.T("設定を書き出しました。"),
+                        Loc.T("エクスポート"),
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Information);
                 }
@@ -1196,7 +1321,7 @@ namespace Twui
                 {
                     MessageBox.Show(
                         this, ex.Message,
-                        "エクスポート失敗",
+                        Loc.T("エクスポート失敗"),
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Warning);
                 }
@@ -1213,8 +1338,8 @@ namespace Twui
             string text;
             using (var dialog = new OpenFileDialog
             {
-                Filter = "JSON ファイル (*.json)|*.json",
-                Title = "設定をインポート",
+                Filter = Loc.T("JSON ファイル (*.json)|*.json"),
+                Title = Loc.T("設定をインポート"),
             })
             {
                 if (dialog.ShowDialog(this) !=
@@ -1231,7 +1356,7 @@ namespace Twui
                 {
                     MessageBox.Show(
                         this, ex.Message,
-                        "インポート失敗",
+                        Loc.T("インポート失敗"),
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Warning);
                     return false;
@@ -1251,9 +1376,10 @@ namespace Twui
                 {
                     MessageBox.Show(
                         this,
+                        Loc.T(
                         "twui の設定バックアップでは" +
-                        "ないようです。",
-                        "インポート失敗",
+                        "ないようです。"),
+                        Loc.T("インポート失敗"),
                         MessageBoxButtons.OK,
                         MessageBoxIcon.Warning);
                     return false;
@@ -1296,14 +1422,16 @@ namespace Twui
                 MessageBox.Show(
                     this,
                     sessionRestored
-                        ? "設定とログイン情報を" +
+                        ? Loc.T(
+                            "設定とログイン情報を" +
                             "読み込みました。\n" +
                             "ズームなど一部の設定は" +
-                            "再起動後に反映されます。"
-                        : "設定を読み込みました。\n" +
+                            "再起動後に反映されます。")
+                        : Loc.T(
+                            "設定を読み込みました。\n" +
                             "ズームなど一部の設定は" +
-                            "再起動後に反映されます。",
-                    "インポート",
+                            "再起動後に反映されます。"),
+                    Loc.T("インポート"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Information);
                 return true;
@@ -1311,7 +1439,7 @@ namespace Twui
             catch (Exception ex)
             {
                 MessageBox.Show(
-                    this, ex.Message, "インポート失敗",
+                    this, ex.Message, Loc.T("インポート失敗"),
                     MessageBoxButtons.OK,
                     MessageBoxIcon.Warning);
                 return false;
@@ -1331,6 +1459,8 @@ namespace Twui
                 { "fileNameId", s.FileNameId },
                 { "prefsStyle", s.PrefsStyle },
                 { "prefsSize", s.PrefsSize },
+                { "language", s.Language },
+                { "accentColor", s.AccentColor },
                 { "windowBounds", s.WindowBounds },
             };
         }
@@ -1384,6 +1514,20 @@ namespace Twui
                     (v as string) == "large"))
             {
                 s.PrefsSize = (string)v;
+            }
+            if (d.TryGetValue("language", out v) &&
+                ((v as string) == "ja" ||
+                    (v as string) == "en" ||
+                    (v as string) == "ko"))
+            {
+                s.Language = (string)v;
+            }
+            if (d.TryGetValue("accentColor",
+                    out v) &&
+                (v as string) != null &&
+                Theme.IsValidHex((string)v))
+            {
+                s.AccentColor = (string)v;
             }
             if (d.TryGetValue("windowBounds", out v) &&
                 v is string)
@@ -1456,7 +1600,7 @@ namespace Twui
             var page = new Panel { BackColor = Bg };
             var heading = new Label
             {
-                Text = "表示",
+                Text = Loc.T("表示"),
                 Font = new Font(Font, FontStyle.Bold),
                 ForeColor = Color.White,
                 AutoSize = true,
@@ -1466,7 +1610,7 @@ namespace Twui
             page.Controls.Add(heading);
             var cap = new Label
             {
-                Text = "ズーム倍率",
+                Text = Loc.T("ズーム倍率"),
                 ForeColor = Color.White,
                 AutoSize = true,
                 Location = new Point(20, 54),
@@ -1510,7 +1654,7 @@ namespace Twui
             var plusBtn = MakeStepButton("＋", 152);
             var resetZoomBtn = new Button
             {
-                Text = "リセット",
+                Text = Loc.T("リセット"),
                 Width = 84,
                 Height = 30,
                 FlatStyle = FlatStyle.Flat,
@@ -1573,15 +1717,192 @@ namespace Twui
             page.Controls.Add(resetZoomBtn);
             var note = new Label
             {
-                Text = "ページ全体の表示倍率です。" +
-                    "その場で反映されます。",
+                Text = Loc.T(
+                    "ページ全体の表示倍率です。" +
+                    "その場で反映されます。"),
                 ForeColor = Muted,
                 AutoSize = true,
                 Location = new Point(20, 126),
                 BackColor = Color.Transparent,
             };
             page.Controls.Add(note);
+
+            // Accent color: preset swatches
+            // (the same choices X offers for
+            // its own display) plus a custom
+            // picker. Applies live everywhere
+            // the accent is used.
+            var accentHeading = new Label
+            {
+                Text = Loc.T("アクセントカラー"),
+                Font = new Font(Font,
+                    FontStyle.Bold),
+                ForeColor = Color.White,
+                AutoSize = true,
+                Location = new Point(20, 172),
+                BackColor = Color.Transparent,
+            };
+            page.Controls.Add(accentHeading);
+            string[] presets =
+            {
+                "#1D9BF0", "#FFD400", "#F91880",
+                "#7856FF", "#FF7A00", "#00BA7C",
+            };
+            _swatchChecks =
+                new System.Collections.Generic
+                .List<System.Collections.Generic
+                .KeyValuePair<string, Label>>();
+            for (int i = 0; i < presets.Length;
+                i++)
+            {
+                string hex = presets[i];
+                Color col = ColorTranslator
+                    .FromHtml(hex);
+                var swatch = new Panel
+                {
+                    Location = new Point(
+                        20 + i * 40, 204),
+                    Size = new Size(30, 30),
+                    BackColor = col,
+                    Cursor = Cursors.Hand,
+                };
+                var circle =
+                    new System.Drawing
+                    .Drawing2D.GraphicsPath();
+                circle.AddEllipse(0, 0, 30, 30);
+                swatch.Region =
+                    new Region(circle);
+                var check = new Label
+                {
+                    Text = "✓",
+                    Dock = DockStyle.Fill,
+                    TextAlign =
+                        ContentAlignment
+                            .MiddleCenter,
+                    ForeColor =
+                        Luminance(col) > 0.65
+                            ? Color.Black
+                            : Color.White,
+                    BackColor =
+                        Color.Transparent,
+                    Cursor = Cursors.Hand,
+                };
+                swatch.Controls.Add(check);
+                EventHandler pick = (s, e) =>
+                {
+                    settings.AccentColor = hex;
+                    if (saveSettings != null)
+                    {
+                        saveSettings();
+                    }
+                    if (_accentChanged != null)
+                    {
+                        _accentChanged();
+                    }
+                };
+                swatch.Click += pick;
+                check.Click += pick;
+                _swatchChecks.Add(
+                    new System.Collections.Generic
+                    .KeyValuePair<string, Label>(
+                        hex, check));
+                page.Controls.Add(swatch);
+            }
+            var customBtn = new Button
+            {
+                Text = Loc.T("カスタム..."),
+                Width = 110,
+                Height = 30,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Field,
+                ForeColor = Color.White,
+                Location = new Point(268, 204),
+            };
+            customBtn.FlatAppearance
+                .BorderSize = 0;
+            customBtn.Click += (s, e) =>
+            {
+                using (var dlg =
+                    new ColorDialog())
+                {
+                    dlg.Color = Theme.Accent;
+                    dlg.FullOpen = true;
+                    if (dlg.ShowDialog(this) ==
+                        DialogResult.OK)
+                    {
+                        settings.AccentColor =
+                            Theme.ToHex(
+                                dlg.Color);
+                        if (saveSettings != null)
+                        {
+                            saveSettings();
+                        }
+                        if (_accentChanged
+                            != null)
+                        {
+                            _accentChanged();
+                        }
+                    }
+                }
+            };
+            page.Controls.Add(customBtn);
+            ApplyAccent();
             return page;
+        }
+
+        private static double Luminance(Color c)
+        {
+            return (0.299 * c.R + 0.587 * c.G +
+                0.114 * c.B) / 255.0;
+        }
+
+        // Applies the current accent in this
+        // window: the swatch marks, the
+        // selected nav item's tint and the
+        // title bar's gear.
+        public void ApplyAccent()
+        {
+            if (_swatchChecks != null)
+            {
+                string current =
+                    Theme.ToHex(Theme.Accent);
+                foreach (var pair in _swatchChecks)
+                {
+                    pair.Value.Visible =
+                        string.Equals(pair.Key,
+                            current,
+                            StringComparison
+                                .OrdinalIgnoreCase);
+                }
+            }
+            StyleNav(_navGeneral,
+                _navGeneralLabel,
+                _currentPage == 0);
+            StyleNav(_navDisplay,
+                _navDisplayLabel,
+                _currentPage == 1);
+            StyleNav(_navDownloads,
+                _navDownloadsLabel,
+                _currentPage == 2);
+            StyleNav(_navCpt, _navCptLabel,
+                _currentPage == 3);
+            StyleNav(_navAbout, _navAboutLabel,
+                _currentPage == 4);
+            if (_titleIcon != null)
+            {
+                try
+                {
+                    var old = _titleIcon.Image;
+                    _titleIcon.Image =
+                        SettingsForm.GearBitmap(
+                            Theme.Accent);
+                    if (old != null)
+                    {
+                        old.Dispose();
+                    }
+                }
+                catch { /* icon is cosmetic */ }
+            }
         }
 
         private Button MakeStepButton(
@@ -1607,7 +1928,7 @@ namespace Twui
             var page = new Panel { BackColor = Bg };
             var heading = new Label
             {
-                Text = "保存先",
+                Text = Loc.T("保存先"),
                 Font = new Font(Font, FontStyle.Bold),
                 ForeColor = Color.White,
                 AutoSize = true,
@@ -1616,9 +1937,9 @@ namespace Twui
             };
             page.Controls.Add(heading);
 
-            var fixedOpt = new RadioButton
+            var fixedOpt = new AccentRadioButton
             {
-                Text = "保存先フォルダーを指定する",
+                Text = Loc.T("保存先フォルダーを指定する"),
                 ForeColor = Color.White,
                 BackColor = Color.Transparent,
                 AutoSize = true,
@@ -1639,9 +1960,11 @@ namespace Twui
                 BackColor = Color.Transparent,
             };
             page.Controls.Add(pathLabel);
+            _dlPathLabel = pathLabel;
+            _dlSettings = settings;
             var pickBtn = new Button
             {
-                Text = "変更...",
+                Text = Loc.T("変更..."),
                 Width = 90,
                 Height = 28,
                 FlatStyle = FlatStyle.Flat,
@@ -1656,7 +1979,7 @@ namespace Twui
                     new FolderBrowserDialog())
                 {
                     dlg.Description =
-                        "ダウンロードの保存先フォルダー";
+                        Loc.T("ダウンロードの保存先フォルダー");
                     if (!string.IsNullOrEmpty(
                         settings.DownloadDir))
                     {
@@ -1680,9 +2003,9 @@ namespace Twui
             };
             page.Controls.Add(pickBtn);
 
-            var askOpt = new RadioButton
+            var askOpt = new AccentRadioButton
             {
-                Text = "毎回保存先を決める",
+                Text = Loc.T("毎回保存先を決める"),
                 ForeColor = Color.White,
                 BackColor = Color.Transparent,
                 AutoSize = true,
@@ -1722,7 +2045,7 @@ namespace Twui
 
             var nameHeading = new Label
             {
-                Text = "ファイル名",
+                Text = Loc.T("ファイル名"),
                 Font = new Font(Font, FontStyle.Bold),
                 ForeColor = Color.White,
                 AutoSize = true,
@@ -1758,12 +2081,12 @@ namespace Twui
                     example =
                         "ruka9dx_417503_1.mp4";
                 }
-                preview.Text = "例: " + example;
+                preview.Text = Loc.T("例: ") + example;
             };
 
-            var shortOpt = new RadioButton
+            var shortOpt = new AccentRadioButton
             {
-                Text = "IDの末尾6桁",
+                Text = Loc.T("IDの末尾6桁"),
                 ForeColor = Color.White,
                 BackColor = Color.Transparent,
                 AutoSize = true,
@@ -1772,9 +2095,9 @@ namespace Twui
                     settings.FileNameId != "full" &&
                     settings.FileNameId != "none",
             };
-            var fullOpt = new RadioButton
+            var fullOpt = new AccentRadioButton
             {
-                Text = "ID全文",
+                Text = Loc.T("ID全文"),
                 ForeColor = Color.White,
                 BackColor = Color.Transparent,
                 AutoSize = true,
@@ -1782,9 +2105,9 @@ namespace Twui
                 Checked =
                     settings.FileNameId == "full",
             };
-            var noneOpt = new RadioButton
+            var noneOpt = new AccentRadioButton
             {
-                Text = "IDなし",
+                Text = Loc.T("IDなし"),
                 ForeColor = Color.White,
                 BackColor = Color.Transparent,
                 AutoSize = true,
@@ -1825,14 +2148,16 @@ namespace Twui
                 }
                 syncPreview();
             };
+            _refreshDlPreview = syncPreview;
             syncPreview();
 
             var note = new Label
             {
-                Text = "ツイートのダウンロードボタン" +
+                Text = Loc.T(
+                    "ツイートのダウンロードボタン" +
                     "から保存されます。画像は原寸、" +
                     "動画は取得できた中で最も" +
-                    "高画質のものです。",
+                    "高画質のものです。"),
                 ForeColor = Muted,
                 AutoSize = false,
                 Location = new Point(20, 362),
@@ -1856,7 +2181,7 @@ namespace Twui
                     Environment.SpecialFolder
                         .UserProfile),
                 "Downloads") +
-                "（既定）";
+                Loc.T("（既定）");
         }
 
         // A caption + path + Open button row; the
@@ -1887,7 +2212,7 @@ namespace Twui
             page.Controls.Add(pathLabel);
             var openBtn = new Button
             {
-                Text = "開く",
+                Text = Loc.T("開く"),
                 Width = 90,
                 Height = 30,
                 FlatStyle = FlatStyle.Flat,

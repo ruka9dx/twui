@@ -153,9 +153,9 @@ namespace Twui
         {
             using (var dlg = new SaveFileDialog())
             {
-                dlg.Title = "保存先を選択";
+                dlg.Title = Loc.T("保存先を選択");
                 dlg.FileName = suggested;
-                dlg.Filter = "すべてのファイル|*.*";
+                dlg.Filter = Loc.T("すべてのファイル|*.*");
                 return dlg.ShowDialog(_ui) ==
                     DialogResult.OK
                     ? dlg.FileName

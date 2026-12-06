@@ -113,6 +113,11 @@ namespace Twui
         // the general preferences and applied
         // immediately.
         public string PrefsSize = "medium";
+        // UI language for twui's own chrome:
+        // "ja", "en" or "ko".
+        public string Language = "ja";
+        // Accent color as "#RRGGBB".
+        public string AccentColor = "#1D9BF0";
         // "x,y,width,height,maximized" of the main
         // window, or "" when never captured. The
         // bounds memory itself is always on (no
@@ -181,6 +186,19 @@ namespace Twui
                         pSize == "large")
                     {
                         settings.PrefsSize = pSize;
+                    }
+                    string lang = ExtractString(
+                        text, "language");
+                    if (lang == "en" || lang == "ko" ||
+                        lang == "ja")
+                    {
+                        settings.Language = lang;
+                    }
+                    string accent = ExtractString(
+                        text, "accentColor");
+                    if (Theme.IsValidHex(accent))
+                    {
+                        settings.AccentColor = accent;
                     }
                 }
             }
@@ -276,6 +294,10 @@ namespace Twui
                     PrefsStyle +
                     "\",\n  \"prefsSize\": \"" +
                     PrefsSize +
+                    "\",\n  \"language\": \"" +
+                    Language +
+                    "\",\n  \"accentColor\": \"" +
+                    AccentColor +
                     "\",\n  \"windowBounds\": \"" +
                     WindowBounds + "\"\n}\n");
             }
@@ -394,6 +416,8 @@ namespace Twui
             }
             catch { /* best-effort */ }
             _appSettings = AppSettings.Load(_stateDir);
+            Loc.Current = _appSettings.Language;
+            Theme.Set(_appSettings.AccentColor);
 
             Text = "twui";
             BackColor = Color.Black;
@@ -483,8 +507,7 @@ namespace Twui
             {
                 Width = 54,
                 Height = 4,
-                BackColor =
-                    Color.FromArgb(29, 155, 240),
+                BackColor = Theme.Accent,
                 Location = new Point(0, 0),
             };
             _loading = new Panel
@@ -592,7 +615,7 @@ namespace Twui
 
             _settingsBtn = new RoundButton
             {
-                Text = "設定",
+                Text = Loc.T("設定"),
                 Font = new Font("Yu Gothic UI", 9f),
                 Size = new Size(104, 38),
                 ForeColor = Color.White,
@@ -603,8 +626,8 @@ namespace Twui
             };
             try
             {
-                var gear = SettingsForm.GearIcon()
-                    .ToBitmap();
+                var gear = SettingsForm
+                    .GearBitmap(Theme.Accent);
                 ((RoundButton)_settingsBtn)
                     .GlyphImage = new Bitmap(
                         gear, new Size(18, 18));
@@ -1088,7 +1111,7 @@ namespace Twui
             if (items.Count == 0)
             {
                 ShowDlNotice(
-                    "メディアが見つかりませんでした");
+                    Loc.T("メディアが見つかりませんでした"));
                 Log("native: download: no media " +
                     "for tweet " + (id ?? "?"));
                 return;
@@ -1513,8 +1536,7 @@ namespace Twui
             {
                 Width = 0,
                 Height = 4,
-                BackColor =
-                    Color.FromArgb(29, 155, 240),
+                BackColor = Theme.Accent,
                 Location = new Point(0, 0),
             };
             var track = new Panel
@@ -1581,12 +1603,12 @@ namespace Twui
             }
             else if (job.Skipped)
             {
-                row.Label.Text = "スキップ: " +
+                row.Label.Text = Loc.T("スキップ: ") +
                     DisplayName(job);
             }
             else
             {
-                row.Label.Text = "✗ 失敗: " +
+                row.Label.Text = Loc.T("✗ 失敗: ") +
                     DisplayName(job);
             }
             Log("native: download " +
@@ -1768,9 +1790,10 @@ namespace Twui
             {
                 Log("native: init failed: " + ex);
                 MessageBox.Show(
+                    Loc.T(
                     "WebView2の初期化に失敗しました。\n" +
                     "Python版など他のtwuiが起動中の場合は、" +
-                    "全部閉じてから起動し直してください。\n\n" +
+                    "全部閉じてから起動し直してください。\n\n") +
                     ex.Message,
                     "twui", MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
@@ -1794,9 +1817,55 @@ namespace Twui
             {
                 try
                 {
+                    var envOptions =
+                        new CoreWebView2EnvironmentOptions
+                        {
+                            Language = PageLocale(),
+                        };
                     var env = await CoreWebView2Environment
-                        .CreateAsync(null, userData);
+                        .CreateAsync(
+                            null, userData, envOptions);
                     await _web.EnsureCoreWebView2Async(env);
+                    // Keep the page's Accept-Language
+                    // pointed at the UI language: the
+                    // environment language only takes
+                    // effect at creation, while this
+                    // makes later changes apply live
+                    // (with the reload in
+                    // ApplyPageLanguage).
+                    try
+                    {
+                        _web.CoreWebView2
+                            .AddWebResourceRequestedFilter(
+                                "*",
+                                CoreWebView2WebResourceContext
+                                    .All);
+                        _web.CoreWebView2
+                            .WebResourceRequested +=
+                            (s3, e3) =>
+                            {
+                                try
+                                {
+                                    e3.Request.Headers
+                                        .SetHeader(
+                                            "Accept-" +
+                                            "Language",
+                                            AcceptLanguageValue());
+                                }
+                                catch
+                                {
+                                    // Some requests
+                                    // have read-only
+                                    // headers.
+                                }
+                            };
+                    }
+                    catch (Exception ex3)
+                    {
+                        Log("native: accept-language " +
+                            "hook failed: " +
+                            ex3.Message);
+                    }
                     // The saved zoom (Display page of
                     // the preferences).
                     try
@@ -1806,6 +1875,12 @@ namespace Twui
                             100.0;
                     }
                     catch { /* cosmetic */ }
+                    // The page language follows
+                    // the UI language setting (X
+                    // and Control Panel for
+                    // Twitter read theirs from
+                    // the page).
+                    ApplyPageLanguage(false);
                     last = null;
                     break;
                 }
@@ -1840,6 +1915,29 @@ namespace Twui
                 Log("native: media sniffer failed: " +
                     ex.Message);
             }
+            // The accent recolor for the page
+            // itself: overrides the inline
+            // styles X paints in its default
+            // blue with twui's accent color.
+            // Driven by twui's own setting only
+            // (never the CPT config), so CPT
+            // exports stay untouched.
+            try
+            {
+                string accentScript =
+                    ReadAsset("accent.js").Replace(
+                        "__TWUI_ACCENT__",
+                        Theme.ToHex(Theme.Accent));
+                await core
+                    .AddScriptToExecuteOnDocumentCreatedAsync(
+                        accentScript);
+                Log("native: accent style armed");
+            }
+            catch (Exception ex)
+            {
+                Log("native: accent style failed: " +
+                    ex.Message);
+            }
             core.NewWindowRequested += OnNewWindow;
             core.NavigationStarting += OnNavStarting;
             core.WebMessageReceived += (s, a) =>
@@ -1851,6 +1949,14 @@ namespace Twui
                     if (msg == "twui:open-settings")
                     {
                         OpenPreferences();
+                        return;
+                    }
+                    if (msg.StartsWith(
+                        "twui:accent:",
+                        StringComparison.Ordinal))
+                    {
+                        Log("native: page accent: " +
+                            msg.Substring(12));
                         return;
                     }
                     if (msg.StartsWith(
@@ -2033,8 +2139,8 @@ namespace Twui
                     if (manual)
                     {
                         ReportUpdateStatus(
-                            "最新のリリースが" +
-                            "見つかりませんでした");
+                            Loc.T("最新のリリースが" +
+                            "見つかりませんでした"));
                     }
                     return;
                 }
@@ -2043,14 +2149,15 @@ namespace Twui
                     if (manual)
                     {
                         ReportUpdateStatus(
-                            "最新版です (vbeta-" +
-                            CurrentBeta() + ")");
+                            string.Format(Loc.T(
+                                "最新版です (vbeta-{0})"),
+                                CurrentBeta()));
                     }
                     return;
                 }
                 ReportUpdateStatus(
-                    "新しいバージョンがあります: " +
-                    "vbeta-" + latest);
+                    Loc.T("新しいバージョンがあります") +
+                    ": vbeta-" + latest);
                 var owner = (Form)(
                     _aboutForm != null &&
                     _aboutForm.Visible
@@ -2058,11 +2165,13 @@ namespace Twui
                         : this);
                 var answer = MessageBox.Show(
                     owner,
-                    "twui vbeta-" + latest +
-                    " が公開されています。\n" +
-                    "ダウンロードしてインストール" +
-                    "しますか？（twui は終了します）",
-                    "アップデート",
+                    string.Format(Loc.T(
+                        "twui vbeta-{0} " +
+                        "が公開されています。\n" +
+                        "ダウンロードしてインストール" +
+                        "しますか？（twui は終了します）"),
+                        latest),
+                    Loc.T("アップデート"),
                     MessageBoxButtons.YesNo,
                     MessageBoxIcon.Information);
                 if (answer != DialogResult.Yes ||
@@ -2070,7 +2179,7 @@ namespace Twui
                 {
                     return;
                 }
-                ReportUpdateStatus("ダウンロード中…");
+                ReportUpdateStatus(Loc.T("ダウンロード中…"));
                 var path = Path.Combine(
                     Path.GetTempPath(),
                     "twui-setup-vbeta-" + latest +
@@ -2096,7 +2205,7 @@ namespace Twui
                 if (manual)
                 {
                     ReportUpdateStatus(
-                        "確認できませんでした");
+                        Loc.T("確認できませんでした"));
                 }
             }
             finally
@@ -2335,15 +2444,139 @@ namespace Twui
                             () => ExportCookiesAsync(),
                             items =>
                                 ImportCookiesAsync(
-                                    items));
+                                    items),
+                            () =>
+                            {
+                                // Language changed:
+                                // re-text everything
+                                // in place — the
+                                // preferences window
+                                // stays open — and
+                                // follow with the
+                                // page language (X
+                                // and Control Panel
+                                // for Twitter read
+                                // theirs from the
+                                // page).
+                                string oldLang =
+                                    Loc.Current;
+                                Loc.Current =
+                                    _appSettings
+                                        .Language;
+                                if (_settingsBtn
+                                    != null)
+                                {
+                                    _settingsBtn.Text =
+                                        Loc.T("設定");
+                                }
+                                if (_preferencesForm
+                                    != null)
+                                {
+                                    _preferencesForm
+                                        .Relocalize(
+                                            oldLang);
+                                }
+                                if (_settingsForm
+                                    != null)
+                                {
+                                    _settingsForm
+                                        .Relocalize(
+                                            oldLang);
+                                }
+                                if (_aboutForm
+                                    != null)
+                                {
+                                    _aboutForm
+                                        .Relocalize(
+                                            oldLang);
+                                }
+                                ApplyPageLanguage(
+                                    true);
+                            },
+                            () =>
+                            {
+                                // Accent color
+                                // changed: apply it
+                                // to the live
+                                // chrome that uses
+                                // it.
+                                Theme.Set(
+                                    _appSettings
+                                        .AccentColor);
+                                if (_loadingSeg
+                                    != null)
+                                {
+                                    _loadingSeg
+                                        .BackColor =
+                                        Theme.Accent;
+                                }
+                                if (_aboutForm
+                                    != null)
+                                {
+                                    _aboutForm
+                                        .ApplyAccent();
+                                }
+                                if (_settingsForm
+                                    != null)
+                                {
+                                    _settingsForm
+                                        .ApplyAccent();
+                                }
+                                PushAccentToPage();
+                                if (_settingsBtn
+                                    != null)
+                                {
+                                    try
+                                    {
+                                        var gearBmp =
+                                            SettingsForm
+                                            .GearBitmap(
+                                                Theme
+                                                .Accent);
+                                        ((RoundButton)
+                                            _settingsBtn)
+                                            .GlyphImage =
+                                            new Bitmap(
+                                                gearBmp,
+                                                new Size(
+                                                    18,
+                                                    18));
+                                        _settingsBtn
+                                            .Invalidate();
+                                    }
+                                    catch
+                                    {
+                                        // Glyph is
+                                        // cosmetic.
+                                    }
+                                }
+                                if (_preferencesForm
+                                    != null)
+                                {
+                                    _preferencesForm
+                                        .ApplyAccent();
+                                }
+                            });
                     // When the overlay style hides
                     // the window, its dim backdrop
                     // goes away with it.
                     _preferencesForm.VisibleChanged +=
                         (s2, e2) =>
                         {
-                            if (!_preferencesForm
-                                .Visible)
+                            bool visible = false;
+                            try
+                            {
+                                visible =
+                                    _preferencesForm
+                                        .Visible;
+                            }
+                            catch
+                            {
+                                // Being disposed:
+                                // treat as hidden.
+                                visible = false;
+                            }
+                            if (!visible)
                             {
                                 CloseShade();
                             }
@@ -2384,8 +2617,8 @@ namespace Twui
             {
                 Log("native: preferences failed: " + ex);
                 MessageBox.Show(
-                    "環境設定を開けませんでした。\n" +
-                    ex.Message,
+                    Loc.T("環境設定を開けませんでした。") +
+                    "\n" + ex.Message,
                     "twui", MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
             }
@@ -2432,6 +2665,13 @@ namespace Twui
                 if (_preferencesForm != null)
                 {
                     _preferencesForm.Hide();
+                }
+                else
+                {
+                    // No preferences to dismiss:
+                    // never leave an orphaned shade
+                    // covering the window.
+                    CloseShadeNow();
                 }
             };
             _shade.Show(this);
@@ -2496,6 +2736,78 @@ namespace Twui
                 _shade.Close();
                 _shade.Dispose();
                 _shade = null;
+            }
+        }
+
+        // The BCP 47 locale for the page,
+        // from the UI language setting.
+        private string PageLocale()
+        {
+            return _appSettings.Language == "en"
+                ? "en-US"
+                : _appSettings.Language == "ko"
+                    ? "ko-KR" : "ja-JP";
+        }
+
+        private string AcceptLanguageValue()
+        {
+            string locale = PageLocale();
+            string primary =
+                locale.Split('-')[0];
+            return locale + "," + primary + ";q=0.9";
+        }
+
+        // The page language follows the UI
+        // language: the environment is created
+        // with it (navigator language), and the
+        // Accept-Language header is overridden
+        // per request from the live setting,
+        // which is what X negotiates its
+        // interface language from — and Control
+        // Panel for Twitter takes its language
+        // from the page, so it follows too. A
+        // change therefore only needs a reload.
+        // (If the X account has its own display
+        // language fixed on X's side, that
+        // still wins for the timeline itself.)
+        // Sends the current accent color to
+        // the page's recolor script (it also
+        // persists it page-side, so reloads
+        // keep it).
+        private async void PushAccentToPage()
+        {
+            try
+            {
+                if (_web != null &&
+                    _web.CoreWebView2 != null)
+                {
+                    await _web.CoreWebView2
+                        .ExecuteScriptAsync(
+                            "window.__twuiSetAccent" +
+                            " && window" +
+                            ".__twuiSetAccent('" +
+                            Theme.ToHex(
+                                Theme.Accent) +
+                            "')");
+                }
+            }
+            catch { /* page may be navigating */ }
+        }
+
+        private void ApplyPageLanguage(bool reload)
+        {
+            if (!reload) return;
+            try
+            {
+                if (_web != null)
+                {
+                    _web.Reload();
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("native: page language " +
+                    "failed: " + ex.Message);
             }
         }
 
