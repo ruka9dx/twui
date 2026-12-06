@@ -1195,6 +1195,112 @@ namespace Twui
         // ["<orig photo url>", ...]} — the images are
         // a fallback for when nothing else has this
         // tweet's media.
+        private static readonly
+            System.Net.Http.HttpClient _copyHttp =
+            CreateCopyHttpClient();
+
+        private static System.Net.Http
+            .HttpClient CreateCopyHttpClient()
+        {
+            var http =
+                new System.Net.Http.HttpClient();
+            http.DefaultRequestHeaders.UserAgent
+                .ParseAdd(
+                    "Mozilla/5.0 (Windows NT " +
+                    "10.0; Win64; x64) twui");
+            http.DefaultRequestHeaders.Referrer =
+                new Uri("https://x.com/");
+            return http;
+        }
+
+        // The image viewer's right-click copy:
+        // fetch the shown original and put it
+        // on the Windows clipboard (as a bitmap
+        // plus a PNG stream, so pasting keeps
+        // the quality), then tell the page how
+        // it went so the viewer can toast it.
+        private async void
+            HandleCopyImageMessage(string payload)
+        {
+            bool ok = false;
+            try
+            {
+                var ser =
+                    new JavaScriptSerializer();
+                var dict = ser.DeserializeObject(
+                        payload)
+                    as Dictionary<string, object>;
+                string url = null;
+                if (dict != null)
+                {
+                    object urlObj;
+                    if (dict.TryGetValue(
+                        "url", out urlObj))
+                    {
+                        url = urlObj as string;
+                    }
+                }
+                Uri uri;
+                if (url != null &&
+                    Uri.TryCreate(url,
+                        UriKind.Absolute, out uri) &&
+                    uri.Host ==
+                        "pbs.twimg.com")
+                {
+                    byte[] bytes = await _copyHttp
+                        .GetByteArrayAsync(uri);
+                    using (var ms =
+                        new MemoryStream(bytes))
+                    using (var img =
+                        Image.FromStream(ms))
+                    {
+                        var bmp =
+                            new Bitmap(img);
+                        var data =
+                            new DataObject();
+                        data.SetImage(bmp);
+                        // A PNG copy as well:
+                        // several apps prefer
+                        // it over the bitmap.
+                        var pngMs =
+                            new MemoryStream();
+                        bmp.Save(pngMs,
+                            System.Drawing
+                            .Imaging.ImageFormat
+                            .Png);
+                        data.SetData("PNG",
+                            false, pngMs);
+                        Clipboard.SetDataObject(
+                            data, true);
+                        bmp.Dispose();
+                        ok = true;
+                    }
+                }
+                Log("native: copy image " +
+                    (ok ? "ok" : "rejected") +
+                    " " + (url ?? "(none)"));
+            }
+            catch (Exception ex)
+            {
+                Log("native: copy image failed: " +
+                    ex.Message);
+            }
+            try
+            {
+                if (_web.CoreWebView2 != null)
+                {
+                    await _web.ExecuteScriptAsync(
+                        "window." +
+                        "__twuiViewerCopied && " +
+                        "window." +
+                        "__twuiViewerCopied(" +
+                        (ok ? "true" : "false") +
+                        ")");
+                }
+            }
+            catch { /* page went away */ }
+        }
+
         private async void HandleDownloadMessage(
             string payload)
         {
@@ -2262,6 +2368,8 @@ namespace Twui
                     ex.Message);
             }
             core.NewWindowRequested += OnNewWindow;
+            core.ContextMenuRequested +=
+                OnContextMenuRequested;
             core.NavigationStarting += OnNavStarting;
             core.WebMessageReceived += (s, a) =>
             {
@@ -2280,6 +2388,16 @@ namespace Twui
                     {
                         Log("native: page accent: " +
                             msg.Substring(12));
+                        return;
+                    }
+                    if (msg.StartsWith(
+                        "twui:copy-image:",
+                        StringComparison.Ordinal))
+                    {
+                        HandleCopyImageMessage(
+                            msg.Substring(
+                                "twui:copy-image:"
+                                    .Length));
                         return;
                     }
                     if (msg.StartsWith(
@@ -2318,6 +2436,104 @@ namespace Twui
             _injectScript = await BuildInjectScriptAsync();
             Log("native: inject prepared");
             core.Navigate("https://x.com/home");
+        }
+
+        // The right-click menu, pruned: the
+        // WebView2 default carries developer
+        // items (inspect, the "other tools"
+        // submenu) and page actions a dedicated
+        // X client has no use for (print, save
+        // page, save link). What stays is what
+        // the menu is for — navigation, and on
+        // images: copy image, copy image link,
+        // save image. The kept items are the
+        // WebView's own, so their actions work
+        // exactly as in a browser.
+        private void OnContextMenuRequested(
+            object sender,
+            CoreWebView2ContextMenuRequestedEventArgs
+                e)
+        {
+            try
+            {
+                var items = e.MenuItems;
+                var drop = new[]
+                {
+                    "inspect", "other", "print",
+                    "saveAs", "saveLinkAs",
+                };
+                for (int i = items.Count - 1;
+                    i >= 0; i--)
+                {
+                    string name =
+                        items[i].Name ?? "";
+                    bool remove = false;
+                    for (int j = 0;
+                        j < drop.Length; j++)
+                    {
+                        if (name == drop[j])
+                        {
+                            remove = true;
+                            break;
+                        }
+                    }
+                    // The runtime's names for
+                    // the developer items are
+                    // not the documented ones on
+                    // every version: the Inspect
+                    // item is caught by name
+                    // fragment, and the "other
+                    // tools" entry is the default
+                    // menu's only submenu, so it
+                    // is caught by kind.
+                    if (name.IndexOf("inspect",
+                            StringComparison
+                            .OrdinalIgnoreCase) >= 0)
+                    {
+                        remove = true;
+                    }
+                    if (items[i].Kind ==
+                        CoreWebView2ContextMenuItemKind
+                            .Submenu)
+                    {
+                        remove = true;
+                    }
+                    if (remove)
+                    {
+                        Log("native: context " +
+                            "menu drop: " + name);
+                        items.RemoveAt(i);
+                    }
+                }
+                // Pruning can strand separators
+                // (first, last, or doubled);
+                // remove those too.
+                for (int i = items.Count - 1;
+                    i >= 0; i--)
+                {
+                    if (items[i].Kind !=
+                        CoreWebView2ContextMenuItemKind
+                            .Separator)
+                    {
+                        continue;
+                    }
+                    bool stranded =
+                        i == 0 ||
+                        i == items.Count - 1 ||
+                        items[i - 1].Kind ==
+                            CoreWebView2ContextMenuItemKind
+                                .Separator;
+                    if (stranded)
+                    {
+                        items.RemoveAt(i);
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("native: context menu " +
+                    "prune failed: " + ex.Message);
+            }
         }
 
         private async void OnNavCompleted(object sender,

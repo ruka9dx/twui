@@ -44,7 +44,30 @@
     'top:16px;left:16px;color:#fff;' +
     'font-size:14px;z-index:2;' +
     'text-shadow:0 1px 3px rgba(0,0,0,.8);' +
-    'font-family:sans-serif;}';
+    'font-family:sans-serif;}' +
+    '.twui-viewer-toast{position:absolute;' +
+    'left:50%;bottom:28px;' +
+    'transform:translateX(-50%);' +
+    'background:rgba(30,30,30,.88);' +
+    'color:#fff;font-size:13px;' +
+    'font-family:sans-serif;' +
+    'padding:8px 16px;border-radius:9999px;' +
+    'z-index:3;opacity:0;pointer-events:none;' +
+    'transition:opacity .25s;}' +
+    '.twui-viewer-menu{position:absolute;' +
+    'min-width:180px;background:#000;' +
+    'border:1px solid rgba(255,255,255,.25);' +
+    'border-radius:12px;' +
+    'box-shadow:0 0 15px rgba(255,255,255,.2);' +
+    'padding:6px 0;z-index:4;display:none;' +
+    'font-family:sans-serif;}' +
+    '.twui-viewer-menu.open{display:block;}' +
+    '.twui-viewer-menu-item{' +
+    'padding:10px 16px;color:#fff;' +
+    'font-size:14px;cursor:pointer;' +
+    'white-space:nowrap;}' +
+    '.twui-viewer-menu-item:hover{' +
+    'background:rgba(231,233,234,.1);}';
   (document.head || document.documentElement)
     .appendChild(style);
 
@@ -88,6 +111,41 @@
   var overlay = null;
   var imgEl = null;
   var countEl = null;
+  var toastEl = null;
+  var toastTimer = 0;
+  var menuEl = null;
+
+  function menuOpen() {
+    return menuEl &&
+      menuEl.classList.contains('open');
+  }
+
+  function closeMenu() {
+    if (menuEl) {
+      menuEl.classList.remove('open');
+    }
+  }
+
+  function toast(text) {
+    if (!toastEl) return;
+    toastEl.textContent = text;
+    toastEl.style.opacity = '1';
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+    }
+    toastTimer = setTimeout(function () {
+      if (toastEl) {
+        toastEl.style.opacity = '0';
+      }
+    }, 1600);
+  }
+
+  // The host answers a copy request with
+  // this (see the contextmenu handler).
+  window.__twuiViewerCopied = function (ok) {
+    toast(ok ? 'コピーしました'
+      : 'コピーできませんでした');
+  };
   var items = [];
   var index = 0;
   // Transform state: the image is drawn at
@@ -177,6 +235,7 @@
   }
 
   function show(i) {
+    closeMenu();
     index = (i + items.length) % items.length;
     var item = items[index];
     interacted = false;
@@ -279,6 +338,54 @@
         show(index + 1);
       });
     overlay.appendChild(nextBtn);
+    toastEl = document.createElement('div');
+    toastEl.className = 'twui-viewer-toast';
+    overlay.appendChild(toastEl);
+    // The right-click menu. Copying goes
+    // through the host, which fetches the
+    // image and puts it on the Windows
+    // clipboard (the page itself cannot do
+    // this reliably), then answers through
+    // __twuiViewerCopied.
+    menuEl = document.createElement('div');
+    menuEl.className = 'twui-viewer-menu';
+    var copyItem = document.createElement('div');
+    copyItem.className = 'twui-viewer-menu-item';
+    copyItem.textContent = '画像をコピー';
+    copyItem.addEventListener('click',
+      function (e) {
+        e.stopPropagation();
+        closeMenu();
+        toast('コピー中…');
+        try {
+          window.chrome.webview.postMessage(
+            'twui:copy-image:' +
+            JSON.stringify({
+              url: items[index].url
+            }));
+        } catch (err) {
+          toast('コピーできませんでした');
+        }
+      });
+    menuEl.appendChild(copyItem);
+    overlay.appendChild(menuEl);
+    overlay.addEventListener('contextmenu',
+      function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        var mw = 200, mh = 60;
+        var mx = e.clientX;
+        var my = e.clientY;
+        if (mx + mw > window.innerWidth) {
+          mx = window.innerWidth - mw;
+        }
+        if (my + mh > window.innerHeight) {
+          my = window.innerHeight - mh;
+        }
+        menuEl.style.left = mx + 'px';
+        menuEl.style.top = my + 'px';
+        menuEl.classList.add('open');
+      });
     overlay.addEventListener('wheel',
       onWheel, { passive: false });
     overlay.addEventListener('pointerdown',
@@ -298,6 +405,8 @@
     overlay.remove();
     overlay = null;
     imgEl = null;
+    toastEl = null;
+    menuEl = null;
     document.documentElement.style.overflow = '';
     document.removeEventListener('keydown',
       onKey, true);
@@ -305,6 +414,7 @@
 
   function onWheel(e) {
     e.preventDefault();
+    closeMenu();
     interacted = true;
     var factor = Math.exp(-e.deltaY * 0.0016);
     var minS = fitScale * 0.4;
@@ -365,6 +475,15 @@
       'pointermove', onPointerMove);
     var wasDrag = drag && drag.moved;
     drag = null;
+    // With the menu open, a click anywhere
+    // else just dismisses it.
+    if (menuOpen()) {
+      if (e.target !== menuEl &&
+          !menuEl.contains(e.target)) {
+        closeMenu();
+      }
+      return;
+    }
     // A plain click on the backdrop (not a
     // drag, not on the image) closes.
     if (!wasDrag && e.target === overlay) {
@@ -392,7 +511,11 @@
     if (!overlay) return;
     if (e.key === 'Escape') {
       e.stopPropagation();
-      close();
+      if (menuOpen()) {
+        closeMenu();
+      } else {
+        close();
+      }
     } else if (e.key === 'ArrowLeft') {
       show(index - 1);
     } else if (e.key === 'ArrowRight') {

@@ -41,6 +41,8 @@ A personal project, shared as-is. [Control Panel for Twitter](https://github.com
 
 This project uses a **custom versioning system**: versions are named `vbeta-N`, where N is simply the number of updates so far.
 
+- **vbeta-36** – The built-in image viewer has a right-click menu now, with a copy action that puts the shown image on the clipboard. The WebView's own right-click menus are pruned too: no developer tools, print or save-page items.
+- **vbeta-36** – 専用画像ビューアに右クリックメニューを追加し、表示中の画像をクリップボードにコピーできるようにした。WebView標準の右クリックメニューも整理し、開発者ツールや印刷・ページ保存を除いた。
 - **vbeta-35** – Three additions: the WebView suspends while the window is minimized to save memory (and resumes on restore), always-on-top and opacity options for parking the timeline at the edge of the screen, and a built-in image viewer with smooth wheel zoom and drag panning.
 - **vbeta-34** – Title bar polish: the reload and settings buttons blend into the bar and only show a subtle background on hover, and the reload arrow is now drawn (perfectly centered) and spins while the page reloads.
 - **vbeta-33** – Custom title bar: the window is borderless now, with a slim black bar of its own (drag to move, double-click to maximize, window buttons on the right), Discord-style.
