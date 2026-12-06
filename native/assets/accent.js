@@ -97,6 +97,76 @@
     return rgbStr(accent);
   }
 
+  function isAccentColor(value) {
+    return !!value &&
+      value.indexOf(rgbStr(accent)) >= 0;
+  }
+
+  // True when the element sits on a solid
+  // blue/accent background — a count badge
+  // or a filled button. Text there is white
+  // by design (it must contrast), so a blue
+  // reading for its color is a transient
+  // render state, never the design. Such
+  // text must not be tagged fg: painting it
+  // the background's own color makes it
+  // invisible (this is what ate the count
+  // numbers on the notification and
+  // follow-request badges).
+  function onColoredBg(el) {
+    var n = el;
+    var depth = 0;
+    while (n && n.nodeType === 1 &&
+        depth < 6) {
+      var bg = null;
+      try {
+        bg = window.getComputedStyle(n)
+          .backgroundColor;
+      } catch (e) { /* ignore */ }
+      if (bg && bg !== 'transparent' &&
+          bg !== 'rgba(0, 0, 0, 0)' &&
+          (isBlue(bg) || isAccentColor(bg))) {
+        return true;
+      }
+      n = n.parentElement;
+      depth++;
+    }
+    return false;
+  }
+
+  // True when the element wraps a solid
+  // blue/accent background somewhere inside
+  // it (a count badge, a filled button).
+  // Such an element is a container: its
+  // text color is the contrast color for
+  // that fill and is inherited by the
+  // fill's label. X's nav/menu links are
+  // exactly this shape — the badge number
+  // inherits the link's color — so if the
+  // link is tagged fg during a transient
+  // render (when its color still reads as
+  // the default anchor blue), the badge
+  // number inherits the accent and
+  // vanishes into the badge background.
+  function hasColoredBgDescendant(el) {
+    if (!el.querySelectorAll) return false;
+    var all = el.querySelectorAll('*');
+    var limit = Math.min(all.length, 60);
+    for (var i = 0; i < limit; i++) {
+      var bg = null;
+      try {
+        bg = window.getComputedStyle(all[i])
+          .backgroundColor;
+      } catch (e) { /* ignore */ }
+      if (bg && bg !== 'transparent' &&
+          bg !== 'rgba(0, 0, 0, 0)' &&
+          (isBlue(bg) || isAccentColor(bg))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   // Role -> CSS property set inline.
   var ROLE_PROP = {
     bg: 'background-color',
@@ -203,6 +273,27 @@
       if (merged.indexOf(roles[ri]) < 0) {
         merged.push(roles[ri]);
       }
+    }
+    // Contrast guard: never recolor the
+    // text of an element that sits on (or
+    // is itself) a solid accent background.
+    // If an earlier pass already tagged it
+    // fg, heal it by dropping the override.
+    if (merged.indexOf('fg') >= 0 &&
+        (merged.indexOf('bg') >= 0 ||
+         onColoredBg(el) ||
+         hasColoredBgDescendant(el))) {
+      merged.splice(
+        merged.indexOf('fg'), 1);
+      if (existing.indexOf('fg') >= 0) {
+        try {
+          el.style.removeProperty('color');
+        } catch (e) { /* ignore */ }
+      }
+    }
+    if (!merged.length &&
+        el.hasAttribute('data-twui-a')) {
+      el.removeAttribute('data-twui-a');
     }
     if (merged.length) {
       // Inline !important beats every
@@ -367,9 +458,100 @@
     } catch (e) {
       fail('probe', e);
     }
+    probeBadges();
+  }
+
+  // Diagnosis for count badges (the small
+  // pills with a number, e.g. on the
+  // notifications and follow-request
+  // items): reports digit-only leaves on a
+  // colored background with their colors
+  // and tag state, when that state changes.
+  var lastBadgeProbe = '';
+
+  function probeBadges() {
+    try {
+      var found = [];
+      var all = document.body
+        ? document.body.querySelectorAll('*')
+        : [];
+      for (var i = 0; i < all.length &&
+          found.length < 4; i++) {
+        var n = all[i];
+        if (n.children.length) continue;
+        var t = (n.textContent || '').trim();
+        if (!/^\d+\+?$/.test(t)) continue;
+        var cs = window.getComputedStyle(n);
+        var p = n.parentElement;
+        var pcs = p
+          ? window.getComputedStyle(p) : null;
+        var bg = cs.backgroundColor;
+        if (pcs &&
+            pcs.backgroundColor !==
+              'rgba(0, 0, 0, 0)' &&
+            pcs.backgroundColor !==
+              'transparent') {
+          bg = pcs.backgroundColor;
+        }
+        if (isBlue(bg) || isAccentColor(bg) ||
+            isBlue(cs.color) ||
+            isAccentColor(cs.color)) {
+          // Walk up: the number's color is
+          // inherited, so the chain shows
+          // which ancestor's fg tag (if any)
+          // is painting it.
+          var chain = [];
+          var anc = n;
+          for (var d = 0; d < 5 && anc; d++) {
+            var acs =
+              window.getComputedStyle(anc);
+            chain.push(anc.tagName + '[' +
+              (anc.hasAttribute('data-twui-a')
+                ? anc.getAttribute('data-twui-a')
+                : '-') + ']c=' + acs.color);
+            anc = anc.parentElement;
+          }
+          found.push('text=' + t +
+            ' color=' + cs.color +
+            ' bg=' + bg +
+            ' chain=' + chain.join('>'));
+        }
+      }
+      var line = found.length
+        ? found.join(' | ') : 'badge none';
+      if (line !== lastBadgeProbe) {
+        lastBadgeProbe = line;
+        post('twui:accent:probe ' + line);
+      }
+    } catch (e) {
+      fail('probeBadges', e);
+    }
   }
 
   // ---- generated stylesheet ----
+  // Rules for elements X styles inline. The
+  // attribute selectors must match a whole
+  // declaration, anchored at the start of
+  // the style attribute or right after a
+  // ';': a bare substring match for
+  // 'color: ...' also hits 'background-
+  // color: ...' and 'border-color: ...',
+  // which is how the badge pill (inline
+  // background-color) got its text painted
+  // the accent color — the count number
+  // inherits the pill's color, so it
+  // vanished into the badge.
+  function attrRules(prop, needle, value) {
+    return [
+      '[style^="' + prop + ': ' + needle +
+        '"]{' + prop + ':' + value +
+        ' !important}',
+      '[style*="; ' + prop + ': ' + needle +
+        '"]{' + prop + ':' + value +
+        ' !important}'
+    ];
+  }
+
   function cssText() {
     var base = rgbStr(accent);
     var dark = rgbStr([
@@ -379,7 +561,7 @@
     ]);
     var alpha = 'rgba(' + accent[0] + ', ' +
       accent[1] + ', ' + accent[2] + ', 0.1)';
-    return [
+    var rules = [
       '[data-twui-a~="bg"]' +
         '{background-color:' + base +
         ' !important}',
@@ -391,22 +573,21 @@
       '[data-twui-a~="fl"]' +
         '{fill:' + base + ' !important}',
       '[data-twui-a~="st"]' +
-        '{stroke:' + base + ' !important}',
-      '[style*="background-color: ' + BLUE + '"]' +
-        '{background-color:' + base +
-        ' !important}',
-      '[style*="background-color: rgb(26, 140, 216)"]' +
-        '{background-color:' + dark +
-        ' !important}',
-      '[style*="background-color: rgba(29, 155, 240, 0.1)"]' +
-        '{background-color:' + alpha +
-        ' !important}',
-      '[style*="border-color: ' + BLUE + '"]' +
-        '{border-color:' + base +
-        ' !important}',
-      '[style*="color: ' + BLUE + '"]' +
-        '{color:' + base + ' !important}'
-    ].join('\n');
+        '{stroke:' + base + ' !important}'
+    ];
+    rules = rules.concat(attrRules(
+      'background-color', BLUE, base));
+    rules = rules.concat(attrRules(
+      'background-color',
+      'rgb(26, 140, 216)', dark));
+    rules = rules.concat(attrRules(
+      'background-color',
+      'rgba(29, 155, 240, 0.1)', alpha));
+    rules = rules.concat(attrRules(
+      'border-color', BLUE, base));
+    rules = rules.concat(attrRules(
+      'color', BLUE, base));
+    return rules.join('\n');
   }
 
   function buildOverrides() {
@@ -654,6 +835,7 @@
       fail('scan', e);
       clearInterval(timer);
     }
+    try { probeBadges(); } catch (e) { }
     if (ticks > 20) clearInterval(timer);
   }, 30000);
 

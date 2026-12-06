@@ -43,6 +43,7 @@ A personal project, shared as-is. [Control Panel for Twitter](https://github.com
 
 This project uses a **custom versioning system**: versions are named `vbeta-N`, where N is simply the number of updates so far.
 
+- **vbeta-32** – Fix for badge count numbers turning the same color as the badge itself under the accent recolor (a stylesheet selector bug).
 - **vbeta-31** – UI languages (Japanese / English / Korean), accent color for the app and X itself, installer language selection.
 - **vbeta-30** – Preferences as a modal overlay, all-settings backup and restore.
 - **vbeta-29** – Media downloads from tweets.
@@ -97,6 +98,7 @@ twuiはWebView2でx.comを表示し、Control Panel for Twitterを注入する�
 
 このプロジェクトは独自のバージョン表記を使っている： `vbeta-N` の N は更新した回数そのもの。
 
+- **vbeta-32** – バッジの数字がバッジ自体と同色になって見えなくなる問題の修正（アクセントカラーのスタイルシートのセレクタが原因だった）。
 - **vbeta-31** – UIの言語設定（日本語 / English / 한국어）、アプリとX本体へのアクセントカラー、インストーラーの言語選択。
 - **vbeta-30** – 環境設定のモーダル表示、全設定のバックアップと復元。
 - **vbeta-29** – ツイートからのメディアダウンロード。
