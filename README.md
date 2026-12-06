@@ -1,61 +1,50 @@
-# twui
+<img src="twui-icon.png" width="120" alt="twui">
 
-X（旧Twitter）をブラウザなしで軽く見るための、Windows向けの小さなクライアント。
+# 🐦 twui
 
-中身は C#（WinForms / .NET Framework 4.8）+ WebView2 で、x.com を表示しながら [Control Panel for Twitter](https://github.com/insin/control-panel-for-twitter) v4.99.7 を注入して、ブラウザで使っているのと同じ見た目と設定で使えるようにしている。
+**A lightweight X client for Windows**
 
-## 特徴
+Browse X (formerly Twitter) without a browser, in a small native app.
 
-- 起動は単一の `twui.exe`。ログイン状態と設定は `%LOCALAPPDATA%\twui` のプロファイルに保持される
-- CPTの設定を内蔵（公式オプションページ風、119項目・日本語ラベル）
-  - 変更は即時反映（ライブ適用）。OKボタンなし
-  - 公式形式JSONのインポート／エクスポート対応（変更した項目だけを書き出す公式準拠の形式）
-  - グループの折りたたみ、検索、サブオプションの連動表示
-- メディアダウンロード
-  - ツイートのボタンから画像（原寸）と動画（取得できた中で最も高画質）を保存
-  - 進捗は画面右上に表示
-  - 保存先（固定フォルダー／毎回選ぶ）とファイル名の形式（ユーザー名＋ツイートID。IDは末尾6桁／全文／なしから選択）を変更できる
-- 環境設定ウィンドウ（一般／画面／ダウンロード／Control Panel for Twitter／バージョン情報）
-  - ズーム倍率（50〜200%）、アプリ／データフォルダーを開く、プロファイルと設定のリセット
-- メニューバーはなくページが全画面に表示される。設定は左下のボタンから中央に開き、左上に再読み込みボタンがある
-- ウィンドウのサイズと位置を記憶する
-- 外部リンクは標準ブラウザで開く
-- ウィンドウはCPT設定の読み込みと適用が終わってから表示される
+Originally built because the browser was eating too much memory, now a full little client with Control Panel for Twitter built in!
 
-## インストール
+![.NET Framework](https://img.shields.io/badge/.NET_Framework-4.8-512BD4?style=flat-square&logo=dotnet&logoColor=white) ![C#](https://img.shields.io/badge/C%23-239120?style=flat-square&logo=csharp&logoColor=white) ![Windows](https://img.shields.io/badge/Windows-0078D6?style=flat-square&logo=windows&logoColor=white) ![GitHub release](https://img.shields.io/github/v/release/ruka9dx/twui?style=flat-square) ![Downloads](https://img.shields.io/github/downloads/ruka9dx/twui/total?style=flat-square)
 
-`twui-setup-vbeta-31.exe`（インストーラー）を実行するか、zip版を展開して `twui.exe` を起動する。環境設定の「バージョン情報」からアップデート確認もできる（GitHub Releases を参照）。
+---
 
-- 対応環境： Windows 11（.NET Framework 4.8 と WebView2 ランタイムが標準で入っている）
-- インストーラーは管理者権限不要で、`%LOCALAPPDATA%\Programs\twui` に入る
+### 🛠 Features
 
-## ビルド
+- 🎛️ **Control Panel for Twitter built in** – CPT v4.99.7 with a native settings page (119 options, grouped and searchable). Changes apply live, and settings import/export in the official JSON format.
+- ⬇️ **Media downloads** – Save images at full size and videos at the best available quality straight from a tweet, with progress shown on screen.
+- 🎨 **Accent color** – Six presets or any custom color, applied across the app *and* X itself (buttons, links, underlines). Kept independent from CPT settings, so CPT exports stay clean.
+- 🌐 **Three languages** – 日本語 / English / 한국어 for both the app and the installer, switching instantly without closing the settings window.
+- 🪶 **Lightweight** – A single small exe running on WebView2. No browser, no Electron. Your profile and settings live in `%LOCALAPPDATA%\twui`.
+- 💾 **Settings backup** – Export and import everything (app settings + CPT settings) from the preferences window.
 
-```powershell
-dotnet build native\twui.csproj -c Release
-```
+---
 
-出力は `native\bin\Release\net48\win-x64\`。配布レイアウト（exe等を上位、DLLとソースを `system\` フォルダへ）は `native\README-native.md` を参照。
+twui renders x.com in WebView2 and injects Control Panel for Twitter, so your timeline looks and behaves like your browser setup — just without the browser around it.
 
-インストーラーは twui 本体と同じ見た目の専用アプリ（C#）で、単一ウィンドウで完結する。配布レイアウトを `dist\` にステージして zip に固め、`installer\app\payload.zip` として埋め込んでからビルドする：
+---
 
-```powershell
-dotnet build installer\app\twui-setup.csproj -c Release
-```
+### 📥 Download
 
-旧来の NSIS スクリプト（`installer\twui.nsi`）も残してあるが、現在はこちらが正。
+Grab `twui-setup-vbeta-XX.exe` (installer, no admin rights needed) or the zip from the [Releases](https://github.com/ruka9dx/twui/releases) page. Windows 11 (with .NET Framework 4.8 and the WebView2 runtime, both standard) is supported. Updates can be checked from the About page in the app.
 
-## リポジトリ構成
+---
 
-- `native/` — 現在の実装（C#）。`assets/` のJS（bridge/clean/extra/media-dl/media-sniff）と `settings-meta.json` が実行時に埋め込まれる
-- `installer/app/` — C#製インストーラー、`installer/twui.nsi` — 旧NSISスクリプト
-- `archive/python/` — 引退したPython版（pywebview + TUI）。参考用に残してあるだけで、もう保守しない
-- `cpt-settings.example.json` — 初期設定シードの形式サンプル。実ファイル `cpt-settings.json` は個人設定なのでリポジトリには含めない
+### 📄 License
 
-## バージョン表記
+A personal project, shared as-is. [Control Panel for Twitter](https://github.com/insin/control-panel-for-twitter) is a separate project under the MIT License; twui does not bundle its script — it fetches the official release on first run and caches it.
 
-ネイティブ版は当面 `vbeta-（更新した回数）` 形式。v1.0 はまだ付けない。
+---
 
-## ライセンス
+### 📦 Versioning
 
-個人用。Control Panel for Twitter は MIT ライセンスの別プロジェクトで、このリポジトリにはそのスクリプト自体は含めず、初回起動時に公式リリースから取得してキャッシュする方式にしている。
+This project uses a **custom versioning system**: versions are named `vbeta-N`, where N is simply the number of updates so far.
+
+- **vbeta-31** – UI languages (Japanese / English / Korean), accent color for the app and X itself, installer language selection.
+- **vbeta-30** – Preferences as a modal overlay, all-settings backup and restore.
+- **vbeta-29** – Media downloads from tweets.
+
+Note: `v1.0` is intentionally not used yet — the beta counter keeps incrementing until the app feels finished.
