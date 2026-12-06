@@ -325,6 +325,12 @@ namespace Twui
 
         // Dark title bar, same as the main window.
         // Applied on every handle creation: applying it
+        // No focus rectangles (see MainForm).
+        protected override bool ShowFocusCues
+        {
+            get { return false; }
+        }
+
         // only in the constructor did not stick on this
         // dialog (its handle is recreated before the
         // first modal show).
@@ -1230,6 +1236,75 @@ namespace Twui
             _wheelTimer.Stop();
             _scroll.AutoScrollPosition = new Point(0, 0);
             RefreshAmountLabel();
+        }
+
+        // The whole CPT config as held here
+        // (settings + enabled + anything else the
+        // page sent), for the preferences window's
+        // all-settings backup. Edits apply live, so
+        // this is always current.
+        public Dictionary<string, object> GetConfig()
+        {
+            return _config ??
+                new Dictionary<string, object>();
+        }
+
+        // Push a backed-up config (see GetConfig)
+        // into the editors and out to the page,
+        // diffing against the page's current
+        // values like an import does.
+        public void ApplyImportedConfig(
+            Dictionary<string, object> config)
+        {
+            if (config == null) return;
+            object settingsObj;
+            var settings =
+                config.TryGetValue("settings",
+                    out settingsObj)
+                    ? settingsObj as
+                        Dictionary<string, object>
+                    : null;
+            _suppressApply = true;
+            _importedExtras.Clear();
+            if (settings != null)
+            {
+                var known = new HashSet<string>();
+                foreach (var row in _rows)
+                {
+                    known.Add(row.Key);
+                }
+                foreach (var kv in settings)
+                {
+                    if (known.Contains(kv.Key))
+                    {
+                        foreach (var row in _rows)
+                        {
+                            if (row.Key == kv.Key)
+                            {
+                                PushValue(
+                                    row, kv.Value);
+                            }
+                        }
+                    }
+                    else
+                    {
+                        _importedExtras[kv.Key] =
+                            kv.Value;
+                    }
+                }
+            }
+            object enabledObj;
+            if (config.TryGetValue("enabled",
+                    out enabledObj) &&
+                enabledObj is bool)
+            {
+                _enabledBox.Checked =
+                    (bool)enabledObj;
+            }
+            _suppressApply = false;
+            RefreshAmountLabel();
+            LayoutAll();
+            ApplyAllDiffs();
         }
 
         // The official label for the followers-count

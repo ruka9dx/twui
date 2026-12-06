@@ -17,6 +17,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Globalization;
 using System.IO;
 using System.IO.Compression;
@@ -102,6 +103,16 @@ namespace Twui
         // digits), "full" or "none". Chosen by the
         // user in the download preferences.
         public string FileNameId = "short";
+        // How the preferences window presents
+        // itself: "overlay" (centered over a dim
+        // shade, click outside or Esc to dismiss)
+        // or "window" (a normal movable window).
+        public string PrefsStyle = "overlay";
+        // Preferences window size preset:
+        // "small", "medium" or "large", chosen in
+        // the general preferences and applied
+        // immediately.
+        public string PrefsSize = "medium";
         // "x,y,width,height,maximized" of the main
         // window, or "" when never captured. The
         // bounds memory itself is always on (no
@@ -155,6 +166,21 @@ namespace Twui
                         fnId == "short")
                     {
                         settings.FileNameId = fnId;
+                    }
+                    string pStyle = ExtractString(
+                        text, "prefsStyle");
+                    if (pStyle == "window" ||
+                        pStyle == "overlay")
+                    {
+                        settings.PrefsStyle = pStyle;
+                    }
+                    string pSize = ExtractString(
+                        text, "prefsSize");
+                    if (pSize == "small" ||
+                        pSize == "medium" ||
+                        pSize == "large")
+                    {
+                        settings.PrefsSize = pSize;
                     }
                 }
             }
@@ -246,6 +272,10 @@ namespace Twui
                     DownloadDir +
                     "\",\n  \"fileNameId\": \"" +
                     FileNameId +
+                    "\",\n  \"prefsStyle\": \"" +
+                    PrefsStyle +
+                    "\",\n  \"prefsSize\": \"" +
+                    PrefsSize +
                     "\",\n  \"windowBounds\": \"" +
                     WindowBounds + "\"\n}\n");
             }
@@ -266,8 +296,25 @@ namespace Twui
         private static extern int DwmSetWindowAttribute(
             IntPtr hwnd, int attr, ref int value, int size);
 
+        [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+        private static extern IntPtr
+            CreateRoundRectRgn(int x1, int y1,
+                int x2, int y2, int cx, int cy);
+
+        [System.Runtime.InteropServices.DllImport("gdi32.dll")]
+        private static extern IntPtr
+            CreateEllipticRgn(int x1, int y1,
+                int x2, int y2);
+
         private readonly WebView2 _web = new WebView2();
-        private readonly MenuStrip _menu = new MenuStrip();
+        // Dim backdrop for the overlay-style
+        // preferences; null while it is closed.
+        private Form _shade;
+        // Floating chrome over the page (the menu
+        // bar is gone): reload at the top-left,
+        // settings at the bottom-left.
+        private Button _reloadBtn;
+        private Button _settingsBtn;
         private static string _appDir;
         private static string _stateDir;
         private bool _revealed;
@@ -311,6 +358,15 @@ namespace Twui
         private SettingsForm _settingsForm;
         private PreferencesForm _preferencesForm;
         private AboutForm _aboutForm;
+
+        // No focus rectangles anywhere: buttons
+        // here are app-drawn chrome, and the
+        // dotted/solid focus frame read as random
+        // emphasis on the close glyph and friends.
+        protected override bool ShowFocusCues
+        {
+            get { return false; }
+        }
 
         public MainForm()
         {
@@ -409,42 +465,6 @@ namespace Twui
             }
             catch { /* icon is cosmetic */ }
 
-            // Slim dark menu bar: settings + reload.
-            _menu.BackColor = Color.Black;
-            _menu.ForeColor = Color.White;
-            _menu.Renderer =
-                new ToolStripProfessionalRenderer(
-                    new DarkMenuColors());
-            var settingsItem = new ToolStripMenuItem("設定");
-            settingsItem.ForeColor = Color.White;
-            var cptItem = new ToolStripMenuItem(
-                "環境設定...");
-            cptItem.ForeColor = Color.White;
-            cptItem.ShortcutKeyDisplayString = "Ctrl+,";
-            cptItem.Click += (s, e) => OpenPreferences();
-            var reloadItem = new ToolStripMenuItem(
-                "ページを再読み込み");
-            reloadItem.ForeColor = Color.White;
-            reloadItem.Click += (s, e) =>
-            {
-                try { _web.CoreWebView2.Reload(); }
-                catch { /* not ready yet */ }
-            };
-            settingsItem.DropDownItems.Add(cptItem);
-            settingsItem.DropDownItems.Add(
-                new ToolStripSeparator());
-            settingsItem.DropDownItems.Add(reloadItem);
-            settingsItem.DropDownItems.Add(
-                new ToolStripSeparator());
-            var aboutItem = new ToolStripMenuItem(
-                "バージョン情報");
-            aboutItem.ForeColor = Color.White;
-            aboutItem.Click += (s, e) => OpenAbout();
-            settingsItem.DropDownItems.Add(aboutItem);
-            _menu.Items.Add(settingsItem);
-            Controls.Add(_menu);
-            MainMenuStrip = _menu;
-
             _web.DefaultBackgroundColor = Color.Black;
             // Stay hidden until the first page has loaded
             // with the injections applied (no flash of the
@@ -452,15 +472,6 @@ namespace Twui
             // reveals the view anyway after a few seconds.
             _web.Visible = false;
             Controls.Add(_web);
-            // Dismiss an open menu drop-down when the
-            // page is clicked. The main path is the
-            // page's own mousedown report (see the
-            // injected script's 'twui:page-click');
-            // this GotFocus hook covers the cases
-            // where a click also moves focus into the
-            // WebView (e.g. after a dialog had it).
-            _web.GotFocus += (s, e) =>
-                CloseOpenMenuDropDowns();
 
             // Startup loading bar (see the field
             // comment). A thin track with an accent
@@ -550,6 +561,69 @@ namespace Twui
                 _dlHideTimer.Start();
             };
 
+            // Floating chrome over the page (there
+            // is no menu bar anymore): a reload
+            // button at the top-left and a settings
+            // button at the bottom-left, styled
+            // after ytm-rs's corner controls.
+            _reloadBtn = new RoundButton
+            {
+                Text = "↻",
+                Font = new Font(
+                    "Segoe UI Symbol", 14f),
+                Size = new Size(38, 38),
+                Location = new Point(10, 10),
+                ForeColor = Color.White,
+                TabStop = false,
+                Cursor = Cursors.Hand,
+            };
+            // A full circle.
+            _reloadBtn.Region = Region.FromHrgn(
+                CreateEllipticRgn(0, 0,
+                    _reloadBtn.Width + 1,
+                    _reloadBtn.Height + 1));
+            _reloadBtn.Click += (s, e) =>
+            {
+                try { _web.CoreWebView2.Reload(); }
+                catch { /* not ready yet */ }
+            };
+            Controls.Add(_reloadBtn);
+            _reloadBtn.BringToFront();
+
+            _settingsBtn = new RoundButton
+            {
+                Text = "設定",
+                Font = new Font("Yu Gothic UI", 9f),
+                Size = new Size(104, 38),
+                ForeColor = Color.White,
+                TabStop = false,
+                Cursor = Cursors.Hand,
+                Anchor = AnchorStyles.Left |
+                    AnchorStyles.Bottom,
+            };
+            try
+            {
+                var gear = SettingsForm.GearIcon()
+                    .ToBitmap();
+                ((RoundButton)_settingsBtn)
+                    .GlyphImage = new Bitmap(
+                        gear, new Size(18, 18));
+            }
+            catch { /* text-only is fine */ }
+            // A pill: corner radius = full height.
+            _settingsBtn.Region = Region.FromHrgn(
+                CreateRoundRectRgn(0, 0,
+                    _settingsBtn.Width + 1,
+                    _settingsBtn.Height + 1,
+                    _settingsBtn.Height,
+                    _settingsBtn.Height));
+            _settingsBtn.Location = new Point(
+                10, ClientSize.Height - 48);
+            _settingsBtn.Click +=
+                (s, e) => OpenPreferences();
+            Controls.Add(_settingsBtn);
+            _settingsBtn.BringToFront();
+
             LayoutWeb();
             CenterLoading();
             LayoutDlPanel();
@@ -564,9 +638,11 @@ namespace Twui
 
         private void LayoutWeb()
         {
-            int top = _menu.Height;
-            _web.SetBounds(0, top, ClientSize.Width,
-                Math.Max(0, ClientSize.Height - top));
+            // No menu bar: the page fills the
+            // whole window; the corner buttons
+            // float over it.
+            _web.SetBounds(0, 0, ClientSize.Width,
+                ClientSize.Height);
         }
 
         private void CenterLoading()
@@ -1395,7 +1471,7 @@ namespace Twui
                 Math.Max(0,
                     ClientSize.Width -
                         _dlPanel.Width - 10),
-                _menu.Height + 10);
+                10);
         }
 
         private void ShowDlPanel()
@@ -1647,28 +1723,6 @@ namespace Twui
             catch { /* best-effort */ }
         }
 
-        // Close any open drop-down of the menu bar.
-        // Called for clicks on the page (reported by
-        // the injected script, or via the WebView
-        // taking focus): those clicks land in
-        // WebView2's process window, so the menu
-        // never sees the outside click that would
-        // normally dismiss it.
-        private void CloseOpenMenuDropDowns()
-        {
-            foreach (ToolStripItem item in _menu.Items)
-            {
-                var dropItem =
-                    item as ToolStripDropDownItem;
-                if (dropItem != null &&
-                    dropItem.DropDown != null &&
-                    dropItem.DropDown.Visible)
-                {
-                    dropItem.DropDown.Close();
-                }
-            }
-        }
-
         private static void Log(string msg)
         {
             try
@@ -1816,12 +1870,6 @@ namespace Twui
                         HandleMediaMessage(
                             msg.Substring(
                                 "twui:media:".Length));
-                        return;
-                    }
-                    if (msg == "twui:page-click")
-                    {
-                        // Not logged: one per click.
-                        CloseOpenMenuDropDowns();
                         return;
                     }
                     Log("native: page: " + msg);
@@ -2057,28 +2105,165 @@ namespace Twui
             }
         }
 
-        private void OpenAbout()
+        // The x.com cookies, for the all-settings
+        // backup in the preferences: the login
+        // session lives in the profile's cookies,
+        // not in any settings file, so a backup
+        // that skipped them could never restore
+        // the signed-in state after a reset.
+        private async Task<
+            List<Dictionary<string, object>>>
+            ExportCookiesAsync()
         {
-            if (_aboutForm == null)
+            var list =
+                new List<Dictionary<string, object>>();
+            try
             {
-                _aboutForm = new AboutForm();
-                _aboutForm.CheckUpdate =
-                    () => { _ = CheckForUpdateAsync(true); };
+                var manager =
+                    _web.CoreWebView2.CookieManager;
+                var cookies = await manager
+                    .GetCookiesAsync("https://x.com/");
+                foreach (var cookie in cookies)
+                {
+                    list.Add(
+                        new Dictionary<string, object>
+                        {
+                            { "name", cookie.Name },
+                            { "value", cookie.Value },
+                            { "domain",
+                                cookie.Domain },
+                            { "path", cookie.Path },
+                            { "expires",
+                                cookie.IsSession
+                                    ? ""
+                                    : cookie.Expires
+                                        .ToUniversalTime()
+                                        .ToString("o") },
+                            { "secure",
+                                cookie.IsSecure },
+                            { "httpOnly",
+                                cookie.IsHttpOnly },
+                            { "sameSite",
+                                cookie.SameSite
+                                    .ToString() },
+                        });
+                }
             }
-            if (_aboutForm.Visible) return;
-            _aboutForm.ShowDialog(this);
+            catch { /* backup is best-effort */ }
+            return list;
+        }
+
+        private async Task ImportCookiesAsync(
+            List<Dictionary<string, object>> items)
+        {
+            try
+            {
+                var manager =
+                    _web.CoreWebView2.CookieManager;
+                foreach (var item in items)
+                {
+                    try
+                    {
+                        var name = item.ContainsKey(
+                            "name")
+                            ? item["name"] as string
+                            : null;
+                        var value = item.ContainsKey(
+                            "value")
+                            ? item["value"] as string
+                            : null;
+                        var domain = item.ContainsKey(
+                            "domain")
+                            ? item["domain"] as string
+                            : null;
+                        if (name == null ||
+                            value == null ||
+                            domain == null)
+                        {
+                            continue;
+                        }
+                        var path = item.ContainsKey(
+                            "path")
+                            ? item["path"] as string
+                            : null;
+                        var cookie = manager
+                            .CreateCookie(name, value,
+                                domain,
+                                string.IsNullOrEmpty(path)
+                                    ? "/"
+                                    : path);
+                        object v;
+                        if (item.TryGetValue(
+                                "expires", out v) &&
+                            v is string &&
+                            !string.IsNullOrEmpty(
+                                (string)v))
+                        {
+                            DateTime expires;
+                            if (DateTime.TryParse(
+                                    (string)v, null,
+                                    DateTimeStyles
+                                        .RoundtripKind,
+                                    out expires))
+                            {
+                                cookie.Expires = expires;
+                            }
+                        }
+                        if (item.TryGetValue(
+                                "secure", out v) &&
+                            v is bool)
+                        {
+                            cookie.IsSecure = (bool)v;
+                        }
+                        if (item.TryGetValue(
+                                "httpOnly", out v) &&
+                            v is bool)
+                        {
+                            cookie.IsHttpOnly = (bool)v;
+                        }
+                        if (item.TryGetValue(
+                                "sameSite", out v) &&
+                            v is string)
+                        {
+                            Microsoft.Web.WebView2.Core
+                                .CoreWebView2CookieSameSiteKind
+                                kind;
+                            if (Enum.TryParse(
+                                    (string)v,
+                                    out kind))
+                            {
+                                cookie.SameSite = kind;
+                            }
+                        }
+                        manager.AddOrUpdateCookie(
+                            cookie);
+                    }
+                    catch { /* skip a bad cookie */ }
+                }
+                // Reload so the page picks the
+                // restored session up.
+                _web.CoreWebView2.Reload();
+            }
+            catch { /* restore is best-effort */ }
+            await Task.CompletedTask;
         }
 
         private async void OpenPreferences()
         {
-            if (_web.CoreWebView2 == null)
-            {
-                return;
-            }
+            // The settings button toggles: with
+            // the window-style preferences open, a
+            // second press closes them (in the
+            // overlay style the shade covers the
+            // button, so this is the window style's
+            // way out besides the close glyph).
             if (_preferencesForm != null &&
                 _preferencesForm.Visible)
             {
-                _preferencesForm.Activate();
+                _preferencesForm.Hide();
+                return;
+            }
+            if (_web.CoreWebView2 == null)
+            {
                 return;
             }
             Log("native: preferences opening");
@@ -2097,11 +2282,22 @@ namespace Twui
                 // collect when it closes.
                 _settingsForm.ApplyConfig =
                     json => PostConfigLive(json);
+                if (_aboutForm == null)
+                {
+                    _aboutForm = new AboutForm();
+                    _aboutForm.CheckUpdate =
+                        () =>
+                        {
+                            _ = CheckForUpdateAsync(
+                                true);
+                        };
+                }
                 if (_preferencesForm == null)
                 {
                     _preferencesForm =
                         new PreferencesForm(
-                            _settingsForm, _appDir,
+                            _settingsForm, _aboutForm,
+                            _appDir,
                             _stateDir, _appSettings,
                             () => _appSettings.Save(
                                 _stateDir),
@@ -2135,10 +2331,52 @@ namespace Twui
                                 }
                                 catch { /* best-effort */ }
                                 Close();
-                            });
+                            },
+                            () => ExportCookiesAsync(),
+                            items =>
+                                ImportCookiesAsync(
+                                    items));
+                    // When the overlay style hides
+                    // the window, its dim backdrop
+                    // goes away with it.
+                    _preferencesForm.VisibleChanged +=
+                        (s2, e2) =>
+                        {
+                            if (!_preferencesForm
+                                .Visible)
+                            {
+                                CloseShade();
+                            }
+                        };
                 }
-                // Modeless; stays open until the
-                // user closes it manually.
+                // Two presentations, chosen in the
+                // general preferences: a centered
+                // overlay over a dim shade (click
+                // outside or Esc dismisses it), or
+                // a normal movable window.
+                if (_appSettings.PrefsStyle ==
+                    "overlay")
+                {
+                    _preferencesForm
+                        .SetOverlayStyle(true);
+                    _preferencesForm.SetSizePreset(
+                        _appSettings.PrefsSize);
+                    ShowShade();
+                    // Centered on this window,
+                    // growing from 94% as it
+                    // appears (an instant cut felt
+                    // abrupt to the user).
+                    _preferencesForm.ShowOverlay(
+                        this, Bounds);
+                    return;
+                }
+                else
+                {
+                    _preferencesForm
+                        .SetOverlayStyle(false);
+                    _preferencesForm.SetSizePreset(
+                        _appSettings.PrefsSize);
+                }
                 _preferencesForm.Show(this);
                 _preferencesForm.Activate();
             }
@@ -2150,6 +2388,114 @@ namespace Twui
                     ex.Message,
                     "twui", MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
+            }
+        }
+
+        // The dim backdrop behind the overlay-style
+        // preferences. It covers the whole main
+        // window, so page clicks land on it instead
+        // of the page; clicking it dismisses the
+        // preferences. It fades in and out rather
+        // than cutting: appearing at full strength
+        // in one frame read as a flicker.
+        private System.Windows.Forms.Timer
+            _shadeTimer;
+        private double _shadeFrom;
+        private double _shadeTo;
+        private int _shadeT0;
+        private int _shadeDur;
+
+        private void ShowShade()
+        {
+            if (_shade != null)
+            {
+                // Reopening during the fade-out:
+                // reuse the same shade and fade
+                // back in.
+                _shade.Bounds = Bounds;
+                FadeShade(0.6, 380);
+                return;
+            }
+            _shade = new Form
+            {
+                FormBorderStyle =
+                    FormBorderStyle.None,
+                StartPosition =
+                    FormStartPosition.Manual,
+                Bounds = Bounds,
+                BackColor = Color.Black,
+                Opacity = 0,
+                ShowInTaskbar = false,
+            };
+            _shade.Click += (s, e) =>
+            {
+                if (_preferencesForm != null)
+                {
+                    _preferencesForm.Hide();
+                }
+            };
+            _shade.Show(this);
+            FadeShade(0.6, 380);
+        }
+
+        private void FadeShade(
+            double to, int durationMs)
+        {
+            if (_shade == null) return;
+            _shadeFrom = _shade.Opacity;
+            _shadeTo = to;
+            _shadeDur = durationMs;
+            _shadeT0 = Environment.TickCount;
+            if (_shadeTimer == null)
+            {
+                _shadeTimer =
+                    new System.Windows.Forms.Timer
+                    {
+                        Interval = 15,
+                    };
+                _shadeTimer.Tick += (s, e) =>
+                {
+                    if (_shade == null)
+                    {
+                        _shadeTimer.Stop();
+                        return;
+                    }
+                    double t = Math.Min(1.0,
+                        (Environment.TickCount -
+                            _shadeT0) /
+                            (double)_shadeDur);
+                    double ease =
+                        1 - Math.Pow(1 - t, 3);
+                    _shade.Opacity = _shadeFrom +
+                        (_shadeTo - _shadeFrom) *
+                            ease;
+                    if (t >= 1.0)
+                    {
+                        _shadeTimer.Stop();
+                        if (_shadeTo <= 0)
+                        {
+                            CloseShadeNow();
+                        }
+                    }
+                };
+            }
+            _shadeTimer.Start();
+        }
+
+        // Fades the shade out; the timer disposes
+        // it when it reaches zero.
+        private void CloseShade()
+        {
+            FadeShade(0, 200);
+        }
+
+        private void CloseShadeNow()
+        {
+            if (_shade != null)
+            {
+                _shade.Close();
+                _shade.Dispose();
+                _shade = null;
             }
         }
 
@@ -2389,21 +2735,6 @@ namespace Twui
             sb.Append("        } catch (err) {}\n");
             sb.Append("      }\n");
             sb.Append("    }, true);\n");
-            // Any mousedown on the page tells the
-            // host to dismiss an open menu drop-down:
-            // the click itself lands in WebView2's
-            // process window, so neither the menu's
-            // outside-click dismissal nor the host's
-            // focus events ever see it (the WebView
-            // usually already has focus, so GotFocus
-            // does not fire again either).
-            sb.Append("  window.addEventListener('mousedown',\n");
-            sb.Append("    function (e) {\n");
-            sb.Append("        try {\n");
-            sb.Append("          window.chrome.webview.postMessage(\n");
-            sb.Append("            'twui:page-click');\n");
-            sb.Append("        } catch (err) {}\n");
-            sb.Append("    }, true);\n");
             sb.Append("})();\n");
             return sb.ToString();
         }
@@ -2601,66 +2932,102 @@ namespace Twui
         }
     }
 
-    // Dark colors for the menu strip's dropdowns.
-    internal sealed class DarkMenuColors
-        : ProfessionalColorTable
+    // A button that paints only its rounded
+    // shape. The stock Button renderer drew
+    // stray straight frame lines outside the
+    // region-clipped pill (visible in the user's
+    // screenshot), so the fill and the content
+    // are drawn by hand here; the window Region
+    // (set by the host) clips the corners, and
+    // nothing else is painted at all.
+    internal sealed class RoundButton : Button
     {
-        private static readonly Color Bg =
-            Color.FromArgb(28, 28, 28);
-        private static readonly Color Sel =
-            Color.FromArgb(55, 55, 55);
+        public Image GlyphImage;
+        private bool _hover;
 
-        public override Color ToolStripDropDownBackground
+        protected override void OnMouseEnter(
+            EventArgs e)
         {
-            get { return Bg; }
+            base.OnMouseEnter(e);
+            _hover = true;
+            Invalidate();
         }
-        public override Color MenuItemSelected
+
+        protected override void OnMouseLeave(
+            EventArgs e)
         {
-            get { return Sel; }
+            base.OnMouseLeave(e);
+            _hover = false;
+            Invalidate();
         }
-        public override Color MenuItemBorder
+
+        protected override void
+            OnPaintBackground(PaintEventArgs e)
         {
-            get { return Sel; }
+            // Nothing: the region clips the
+            // window, and the shape itself is
+            // filled in OnPaint.
         }
-        public override Color MenuBorder
+
+        protected override void OnPaint(
+            PaintEventArgs pe)
         {
-            get { return Sel; }
+            var g = pe.Graphics;
+            g.SmoothingMode =
+                SmoothingMode.AntiAlias;
+            var rect = new Rectangle(
+                0, 0, Width - 1, Height - 1);
+            // Fill slightly PAST the region's
+            // shape: the painted pill used to end
+            // a pixel short of the region on the
+            // right and bottom, and that unpainted
+            // crescent kept whatever pixels it
+            // last picked up (it could show up
+            // red). The region clips the excess.
+            var fillRect = new Rectangle(
+                -1, -1, Width + 2, Height + 2);
+            using (var path = PillPath(fillRect))
+            using (var brush = new SolidBrush(
+                _hover
+                    ? Color.FromArgb(42, 46, 54)
+                    : Color.FromArgb(30, 30, 36)))
+            {
+                g.FillPath(brush, path);
+            }
+            if (GlyphImage != null)
+            {
+                int iy = (Height -
+                    GlyphImage.Height) / 2;
+                g.DrawImage(GlyphImage, 12, iy);
+                var textRect = new Rectangle(
+                    38, 0, Width - 42, Height);
+                TextRenderer.DrawText(g, Text,
+                    Font, textRect, ForeColor,
+                    TextFormatFlags.Left |
+                    TextFormatFlags.VerticalCenter |
+                    TextFormatFlags.NoPrefix);
+            }
+            else
+            {
+                TextRenderer.DrawText(g, Text,
+                    Font, rect, ForeColor,
+                    TextFormatFlags.HorizontalCenter |
+                    TextFormatFlags.VerticalCenter |
+                    TextFormatFlags.NoPrefix);
+            }
         }
-        public override Color MenuItemSelectedGradientBegin
+
+        private static GraphicsPath PillPath(
+            Rectangle rect)
         {
-            get { return Sel; }
-        }
-        public override Color MenuItemSelectedGradientEnd
-        {
-            get { return Sel; }
-        }
-        public override Color MenuItemPressedGradientBegin
-        {
-            get { return Sel; }
-        }
-        public override Color MenuItemPressedGradientEnd
-        {
-            get { return Sel; }
-        }
-        public override Color ImageMarginGradientBegin
-        {
-            get { return Bg; }
-        }
-        public override Color ImageMarginGradientMiddle
-        {
-            get { return Bg; }
-        }
-        public override Color ImageMarginGradientEnd
-        {
-            get { return Bg; }
-        }
-        public override Color SeparatorDark
-        {
-            get { return Sel; }
-        }
-        public override Color SeparatorLight
-        {
-            get { return Sel; }
+            var path = new GraphicsPath();
+            int d = rect.Height;
+            path.AddArc(rect.Left, rect.Top,
+                d, d, 90, 180);
+            path.AddArc(rect.Right - d, rect.Top,
+                d, d, 270, 180);
+            path.CloseFigure();
+            return path;
         }
     }
 }

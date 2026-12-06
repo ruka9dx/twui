@@ -13,9 +13,16 @@
 // menu drop-down, which the host handles itself
 // (see MainForm.CloseOpenMenuDropDowns).
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Linq;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 
 namespace Twui
@@ -33,12 +40,59 @@ namespace Twui
         private static readonly Color Muted =
             Color.FromArgb(165, 165, 175);
 
-        [DllImport("dwmapi.dll")]
-        private static extern int
-            DwmSetWindowAttribute(IntPtr hwnd, int attr,
-                ref int value, int size);
+        [DllImport("user32.dll")]
+        private static extern int GetWindowLong(
+            IntPtr hwnd, int index);
+
+        [DllImport("user32.dll")]
+        private static extern int SetWindowLong(
+            IntPtr hwnd, int index, int value);
+
+        [DllImport("user32.dll")]
+        private static extern bool ReleaseCapture();
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(
+            IntPtr hwnd, int msg, IntPtr wParam,
+            IntPtr lParam);
+
+        // Overlay presentation state (see
+        // SetOverlayStyle): borderless, rounded,
+        // with its own close glyph; Esc dismisses.
+        private bool _overlay;
+        private Button _closeGlyph;
+        // Custom title bar for the window style
+        // (the form is borderless in both styles
+        // now; the OS caption came up in a pale
+        // classic theme no matter what DWM
+        // attributes were applied, so the caption
+        // is drawn by the app like the rest of
+        // the chrome).
+        private Panel _titleBar;
+        private Button _titleClose;
+        private int _cornerRadius = 18;
+        // Open animation for the overlay style:
+        // the window grows from 94% to full size
+        // around its center.
+        private System.Windows.Forms.Timer
+            _animTimer;
+        private Rectangle _animStart;
+        private Rectangle _animFinal;
+        private int _animT0;
 
         private readonly SettingsForm _cpt;
+        private readonly AboutForm _about;
+        // Cookie access for the all-settings
+        // backup (the login session is part of
+        // what a reset wipes, so it is part of
+        // what the backup carries). Host-provided:
+        // the WebView lives in the main window.
+        private readonly Func<Task<
+            List<Dictionary<string, object>>>>
+            _exportCookies;
+        private readonly Func<
+            List<Dictionary<string, object>>, Task>
+            _importCookies;
         private readonly Panel _generalPage;
         private readonly Panel _displayPage;
         private readonly Panel _downloadsPage;
@@ -46,19 +100,30 @@ namespace Twui
         private readonly Panel _navDisplay;
         private readonly Panel _navDownloads;
         private readonly Panel _navCpt;
+        private readonly Panel _navAbout;
         private readonly Label _navGeneralLabel;
         private readonly Label _navDisplayLabel;
         private readonly Label _navDownloadsLabel;
         private readonly Label _navCptLabel;
+        private readonly Label _navAboutLabel;
 
         public PreferencesForm(
-            SettingsForm cpt, string appDir,
+            SettingsForm cpt, AboutForm about,
+            string appDir,
             string stateDir, AppSettings settings,
             Action saveSettings,
             Action<int> zoomChanged,
-            Action resetRequested)
+            Action resetRequested,
+            Func<Task<
+                List<Dictionary<string, object>>>>
+                exportCookies,
+            Func<List<Dictionary<string, object>>,
+                Task> importCookies)
         {
             _cpt = cpt;
+            _about = about;
+            _exportCookies = exportCookies;
+            _importCookies = importCookies;
             Text = "環境設定";
             // The gear mark, same as the CPT settings
             // form uses for its own window icon.
@@ -71,6 +136,7 @@ namespace Twui
             StartPosition =
                 FormStartPosition.CenterParent;
             BackColor = Bg;
+            DoubleBuffered = true;
             ForeColor = Color.White;
             Font = new Font("Yu Gothic UI", 9f);
             MinimizeBox = false;
@@ -120,6 +186,14 @@ namespace Twui
             _navCptLabel.Click +=
                 (s, e) => ShowPage(3);
             side.Controls.Add(_navCpt);
+            _navAbout = MakeNavItem(
+                "バージョン情報", 172,
+                out _navAboutLabel);
+            _navAbout.Click +=
+                (s, e) => ShowPage(4);
+            _navAboutLabel.Click +=
+                (s, e) => ShowPage(4);
+            side.Controls.Add(_navAbout);
             Controls.Add(side);
             // Same docking rule as the settings form:
             // the Fill panel must dock last.
@@ -150,6 +224,89 @@ namespace Twui
             _cpt.Show();
             _cpt.CloseRequested += () => Hide();
 
+            // The version / about form, embedded
+            // the same way (it used to be its own
+            // dialog behind the menu bar).
+            _about.TopLevel = false;
+            _about.FormBorderStyle =
+                FormBorderStyle.None;
+            _about.Dock = DockStyle.Fill;
+            content.Controls.Add(_about);
+            _about.Show();
+
+            // Custom title bar (window style only;
+            // hidden in the overlay style). Dragging
+            // it moves the window.
+            _titleBar = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 38,
+                BackColor = Card,
+                Visible = false,
+            };
+            var titleIcon = new PictureBox
+            {
+                Location = new Point(12, 11),
+                Size = new Size(16, 16),
+                SizeMode =
+                    PictureBoxSizeMode.StretchImage,
+            };
+            try
+            {
+                titleIcon.Image = SettingsForm
+                    .GearIcon().ToBitmap();
+            }
+            catch { /* icon is cosmetic */ }
+            _titleBar.Controls.Add(titleIcon);
+            var titleLabel = new Label
+            {
+                Text = "環境設定",
+                ForeColor = Color.White,
+                AutoSize = true,
+                Location = new Point(36, 11),
+                BackColor = Color.Transparent,
+            };
+            _titleBar.Controls.Add(titleLabel);
+            _titleClose = new Button
+            {
+                Text = "✕",
+                Font = new Font("Yu Gothic UI", 10f),
+                Dock = DockStyle.Right,
+                Width = 46,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.Transparent,
+                ForeColor = Color.White,
+                TabStop = false,
+                Cursor = Cursors.Hand,
+            };
+            _titleClose.FlatAppearance.BorderSize = 0;
+            _titleClose.FlatAppearance
+                .MouseOverBackColor =
+                    Color.FromArgb(232, 17, 35);
+            _titleClose.Click += (s, e) => Hide();
+            _titleBar.Controls.Add(_titleClose);
+            EventHandler titleDrag = (s, e) =>
+            {
+                // The overlay style is pinned to
+                // the center: no dragging there.
+                if (_overlay) return;
+                var me = e as MouseEventArgs;
+                if (me != null &&
+                    me.Button == MouseButtons.Left)
+                {
+                    ReleaseCapture();
+                    SendMessage(Handle, 0xA1,
+                        (IntPtr)2, IntPtr.Zero);
+                }
+            };
+            _titleBar.MouseDown +=
+                (s, e) => titleDrag(s, e);
+            titleLabel.MouseDown +=
+                (s, e) => titleDrag(s, e);
+            titleIcon.MouseDown +=
+                (s, e) => titleDrag(s, e);
+            Controls.Add(_titleBar);
+
             FormClosing += (s, e) =>
             {
                 // The X button just hides the window
@@ -164,7 +321,439 @@ namespace Twui
                 }
             };
 
+            // Close glyph for the overlay style
+            // (which has no title bar): top-right,
+            // above every page.
+            _closeGlyph = new Button
+            {
+                Text = "✕",
+                Font = new Font("Yu Gothic UI", 11f),
+                Size = new Size(32, 32),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Bg,
+                ForeColor = Color.White,
+                TabStop = false,
+                Cursor = Cursors.Hand,
+                Anchor = AnchorStyles.Top |
+                    AnchorStyles.Right,
+                Visible = false,
+            };
+            _closeGlyph.FlatAppearance.BorderSize = 0;
+            _closeGlyph.FlatAppearance
+                .MouseOverBackColor =
+                    Color.FromArgb(42, 46, 54);
+            _closeGlyph.Location = new Point(
+                ClientSize.Width - 40, 6);
+            _closeGlyph.Click += (s, e) => Hide();
+            Controls.Add(_closeGlyph);
+            _closeGlyph.BringToFront();
+
+            // Esc dismisses the overlay style.
+            KeyPreview = true;
+            KeyDown += (s, e) =>
+            {
+                if (_overlay &&
+                    e.KeyCode == Keys.Escape)
+                {
+                    Hide();
+                }
+            };
+
+            VisibleChanged += (s, e) =>
+            {
+                if (Visible)
+                {
+                    // Composited presentation in
+                    // both styles: without it the
+                    // window flashes transparent
+                    // mid-resize, when a resized
+                    // frame is presented before
+                    // its repaint lands.
+                    SetComposited(true);
+                }
+                else
+                {
+                    if (_animTimer != null)
+                    {
+                        _animTimer.Stop();
+                    }
+                    SetComposited(false);
+                }
+            };
+            SetStyle(
+                ControlStyles.ResizeRedraw, true);
+
             ShowPage(0);
+        }
+
+        // Switch between the two presentations.
+        // Called by the host before every open:
+        // overlay = borderless and rounded with a
+        // close glyph (the host adds the dim shade
+        // and the click-outside dismissal); window
+        // = a normal titled, movable window.
+        public void SetOverlayStyle(bool overlay)
+        {
+            _overlay = overlay;
+            // Borderless in both styles: the OS
+            // caption would not take the dark
+            // theme on this window, so the window
+            // style uses the custom title bar
+            // instead of the system one.
+            FormBorderStyle = FormBorderStyle.None;
+            if (overlay)
+            {
+                // The host positions the form
+                // itself (true centering).
+                StartPosition =
+                    FormStartPosition.Manual;
+                _cornerRadius = 18;
+                Padding = new Padding(0);
+                // The header (gear + 環境設定 +
+                // close) shows in both styles;
+                // the title bar's own close button
+                // is the overlay's close too, so
+                // the old floating glyph is gone.
+                _titleBar.Visible = true;
+                ApplyRoundRegion();
+                _closeGlyph.Visible = false;
+            }
+            else
+            {
+                StartPosition =
+                    FormStartPosition.CenterParent;
+                _cornerRadius = 10;
+                // An 8px frame owned by the form
+                // itself: the resize hit test only
+                // reaches the form where no child
+                // control covers it, so the grip
+                // band has to be form-owned all
+                // the way around, corners included
+                // (a 1px frame left the right,
+                // bottom and corners ungrabbable).
+                Padding = new Padding(8);
+                _titleBar.Visible = true;
+                _closeGlyph.Visible = false;
+                if (Width == 800 && Height == 700)
+                {
+                    // Keep the content area the
+                    // size it has in the overlay
+                    // style despite the frame.
+                    Size = new Size(816, 716);
+                }
+                ApplyRoundRegion();
+            }
+            Invalidate();
+        }
+
+        private void ApplyRoundRegion()
+        {
+            // The region is built from the same
+            // path the border is stroked from, so
+            // the two agree at the corners too
+            // (the GDI region's arcs drifted from
+            // the GDI+ path and the outline went
+            // missing at the four corners).
+            // The path spans the full window
+            // (0,0,Width,Height): stopping 1px
+            // short left the right and bottom
+            // edges outside the window, so those
+            // sides (and their corners) never
+            // received the resize hit test.
+            using (var path = RoundPath(
+                new Rectangle(0, 0,
+                    Width, Height),
+                _cornerRadius))
+            {
+                Region = new Region(path);
+            }
+        }
+
+        private static GraphicsPath RoundPath(
+            Rectangle rect, int radius)
+        {
+            var path = new GraphicsPath();
+            int d = radius * 2;
+            path.AddArc(rect.Left, rect.Top,
+                d, d, 180, 90);
+            path.AddArc(rect.Right - d, rect.Top,
+                d, d, 270, 90);
+            path.AddArc(rect.Right - d,
+                rect.Bottom - d, d, d, 0, 90);
+            path.AddArc(rect.Left,
+                rect.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        // No focus rectangles (see MainForm):
+        // opening this window focused the close
+        // glyph and it showed a white emphasis
+        // box the user never asked for.
+        protected override bool ShowFocusCues
+        {
+            get { return false; }
+        }
+
+        protected override void OnPaint(
+            PaintEventArgs e)
+        {
+            base.OnPaint(e);
+            if (_overlay) return;
+            // The 8px resize frame is form-owned;
+            // painting it in the colours of the
+            // controls it surrounds (title bar and
+            // sidebar are both Card, the pages sit
+            // on the form's own Bg) makes the
+            // frame read as part of those surfaces
+            // instead of a stack of nested
+            // outlines around them.
+            using (var brush = new SolidBrush(Card))
+            {
+                // Top strip: continues the
+                // title bar to the window edge.
+                e.Graphics.FillRectangle(
+                    brush, 0, 0, Width, 8);
+                // Right strip within the title
+                // bar's band: the close button's
+                // row, also Card (it was left at
+                // the page background colour and
+                // the top-right corner looked
+                // black against the title bar).
+                e.Graphics.FillRectangle(
+                    brush, Width - 8, 0, 8, 8 + 38);
+                // Left strip and the bottom-left
+                // corner: continue the sidebar.
+                e.Graphics.FillRectangle(
+                    brush, 0, 8, 8, Height - 8);
+                e.Graphics.FillRectangle(
+                    brush, 0, Height - 8,
+                    8 + 178, 8);
+            }
+            // The right and bottom strips keep
+            // the form's background, which is
+            // what every page uses too.
+        }
+
+        // Edge resizing for the borderless window
+        // style: the outer 8px report the resize
+        // hit codes a framed window would get
+        // from the OS. The overlay style stays
+        // fixed-size.
+        protected override void WndProc(
+            ref Message m)
+        {
+            if (m.Msg == 0x84 && !_overlay)
+            {
+                base.WndProc(ref m);
+                if ((int)m.Result == 1)
+                {
+                    int lp = m.LParam.ToInt32();
+                    var pt = PointToClient(
+                        new Point(
+                            (short)(lp & 0xFFFF),
+                            (short)(
+                                (lp >> 16) &
+                                0xFFFF)));
+                    if (_titleClose == null ||
+                        !_titleClose.Bounds
+                            .Contains(pt))
+                    {
+                        const int G = 8;
+                        bool l = pt.X < G;
+                        bool r = pt.X >= Width - G;
+                        bool t = pt.Y < G;
+                        bool b = pt.Y >=
+                            Height - G;
+                        int code = 0;
+                        if (l && t) code = 13;
+                        else if (r && t) code = 14;
+                        else if (l && b) code = 16;
+                        else if (r && b) code = 17;
+                        else if (l) code = 10;
+                        else if (r) code = 11;
+                        else if (t) code = 12;
+                        else if (b) code = 15;
+                        if (code != 0)
+                        {
+                            m.Result =
+                                (IntPtr)code;
+                        }
+                    }
+                }
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        // Show in the overlay style: centered on
+        // the host's bounds, growing from 94% to
+        // full size over ~160ms with an ease-out
+        // curve. An instant appearance felt
+        // abrupt (the user's word: 違和感).
+        // WS_EX_COMPOSITED while the overlay is
+        // up: the whole window (embedded child
+        // forms included) is composed off-screen
+        // and presented at once, which kills the
+        // repaint flicker the resize animation
+        // otherwise causes.
+        private void SetComposited(bool on)
+        {
+            if (!IsHandleCreated) return;
+            const int GWL_EXSTYLE = -20;
+            const int WS_EX_COMPOSITED =
+                0x02000000;
+            try
+            {
+                int ex = GetWindowLong(
+                    Handle, GWL_EXSTYLE);
+                int next = on
+                    ? ex | WS_EX_COMPOSITED
+                    : ex & ~WS_EX_COMPOSITED;
+                if (next != ex)
+                {
+                    SetWindowLong(
+                        Handle, GWL_EXSTYLE, next);
+                }
+            }
+            catch { /* cosmetic only */ }
+        }
+
+        // The main window's bounds from the last
+        // ShowOverlay, so a size change made from
+        // inside the overlay can re-center on it.
+        private Rectangle _lastHostBounds;
+
+        // Size presets for the preferences
+        // window （小/中/大）. Widths stay at or
+        // above what the CPT page needs (sidebar
+        // 178 + its 620) so nothing clips.
+        public static Size PresetSize(string key)
+        {
+            switch (key)
+            {
+                case "small":
+                    return new Size(820, 620);
+                case "large":
+                    return new Size(1080, 880);
+                default:
+                    return new Size(900, 740);
+            }
+        }
+
+        // Used by the host before showing: snap
+        // to the saved preset.
+        public void SetSizePreset(string key)
+        {
+            Size = PresetSize(key);
+        }
+
+        // Used from inside the window when the
+        // user picks a size: resize right away,
+        // keeping the window centered (on the
+        // host for the overlay, on its own
+        // center for the window style).
+        public void ApplySizePresetNow(string key)
+        {
+            var size = PresetSize(key);
+            if (_overlay &&
+                _lastHostBounds.Width > 0)
+            {
+                Bounds = new Rectangle(
+                    _lastHostBounds.Left +
+                        Math.Max(0,
+                            (_lastHostBounds.Width -
+                                size.Width) / 2),
+                    _lastHostBounds.Top +
+                        Math.Max(0,
+                            (_lastHostBounds.Height -
+                                size.Height) / 2),
+                    size.Width, size.Height);
+                return;
+            }
+            var center = new Point(
+                Left + Width / 2, Top + Height / 2);
+            Size = size;
+            Location = new Point(
+                center.X - size.Width / 2,
+                center.Y - size.Height / 2);
+        }
+
+        public void ShowOverlay(
+            Form owner, Rectangle hostBounds)
+        {
+            _lastHostBounds = hostBounds;
+            SetComposited(true);
+            _animFinal = new Rectangle(
+                hostBounds.Left + Math.Max(0,
+                    (hostBounds.Width - Width) / 2),
+                hostBounds.Top + Math.Max(0,
+                    (hostBounds.Height - Height) / 2),
+                Width, Height);
+            double s = 0.94;
+            _animStart = new Rectangle(
+                _animFinal.Left + (int)(
+                    _animFinal.Width *
+                    (1 - s) / 2),
+                _animFinal.Top + (int)(
+                    _animFinal.Height *
+                    (1 - s) / 2),
+                (int)(_animFinal.Width * s),
+                (int)(_animFinal.Height * s));
+            Bounds = _animStart;
+            Show(owner);
+            Activate();
+            if (_animTimer == null)
+            {
+                _animTimer =
+                    new System.Windows.Forms.Timer
+                    {
+                        Interval = 15,
+                    };
+                _animTimer.Tick += AnimTick;
+            }
+            _animT0 = Environment.TickCount;
+            _animTimer.Start();
+        }
+
+        private void AnimTick(object sender,
+            EventArgs e)
+        {
+            double t = Math.Min(1.0,
+                (Environment.TickCount - _animT0) /
+                    160.0);
+            double ease = 1 - Math.Pow(1 - t, 3);
+            Bounds = new Rectangle(
+                Lerp(_animStart.Left,
+                    _animFinal.Left, ease),
+                Lerp(_animStart.Top,
+                    _animFinal.Top, ease),
+                Lerp(_animStart.Width,
+                    _animFinal.Width, ease),
+                Lerp(_animStart.Height,
+                    _animFinal.Height, ease));
+            if (t >= 1.0)
+            {
+                _animTimer.Stop();
+                Bounds = _animFinal;
+            }
+        }
+
+        private static int Lerp(
+            int a, int b, double t)
+        {
+            return a + (int)((b - a) * t);
+        }
+
+        protected override void OnResize(
+            EventArgs e)
+        {
+            base.OnResize(e);
+            if (Width > 0 && Height > 0 &&
+                _closeGlyph != null)
+            {
+                ApplyRoundRegion();
+            }
         }
 
         private Panel MakeNavItem(
@@ -199,6 +788,7 @@ namespace Twui
             _displayPage.Visible = page == 1;
             _downloadsPage.Visible = page == 2;
             _cpt.Visible = page == 3;
+            _about.Visible = page == 4;
             StyleNav(_navGeneral, _navGeneralLabel,
                 page == 0);
             StyleNav(_navDisplay, _navDisplayLabel,
@@ -207,7 +797,13 @@ namespace Twui
                 _navDownloadsLabel, page == 2);
             StyleNav(_navCpt, _navCptLabel,
                 page == 3);
-            if (page == 3)
+            StyleNav(_navAbout, _navAboutLabel,
+                page == 4);
+            if (page == 4)
+            {
+                _about.BringToFront();
+            }
+            else if (page == 3)
             {
                 _cpt.BringToFront();
             }
@@ -243,7 +839,14 @@ namespace Twui
             AppSettings settings, Action saveSettings,
             Action resetRequested)
         {
-            var page = new Panel { BackColor = Bg };
+            var page = new Panel
+            {
+                BackColor = Bg,
+                // The sections run down the page;
+                // at the minimum window size the
+                // last one scrolls into view.
+                AutoScroll = true,
+            };
 
             var generalHeading = new Label
             {
@@ -303,18 +906,197 @@ namespace Twui
             };
             page.Controls.Add(note);
 
-            // Reset, at the very bottom in red: wipes
-            // the profile and every setting. The host
-            // writes a flag and exits; the wipe itself
-            // happens on the next start, before the
-            // profile is opened (its files are locked
-            // while the app runs).
-            var bottomBar = new Panel
+            var styleHeading = new Label
             {
-                Dock = DockStyle.Bottom,
-                Height = 52,
-                BackColor = Bg,
+                Text = "設定ウィンドウ",
+                Font = new Font(Font, FontStyle.Bold),
+                ForeColor = Color.White,
+                AutoSize = true,
+                Location = new Point(20, 336),
+                BackColor = Color.Transparent,
             };
+            page.Controls.Add(styleHeading);
+            var overlayOpt = new RadioButton
+            {
+                Text = "中央に固定" +
+                    "（外側をクリックすると閉じる）",
+                ForeColor = Color.White,
+                BackColor = Color.Transparent,
+                AutoSize = true,
+                Location = new Point(20, 372),
+                Checked =
+                    settings.PrefsStyle != "window",
+            };
+            var windowOpt = new RadioButton
+            {
+                Text = "ウィンドウ（移動できる）",
+                ForeColor = Color.White,
+                BackColor = Color.Transparent,
+                AutoSize = true,
+                Location = new Point(20, 400),
+                Checked =
+                    settings.PrefsStyle == "window",
+            };
+            page.Controls.Add(overlayOpt);
+            page.Controls.Add(windowOpt);
+            overlayOpt.CheckedChanged += (s, e) =>
+            {
+                if (!overlayOpt.Checked) return;
+                settings.PrefsStyle = "overlay";
+                if (saveSettings != null)
+                {
+                    saveSettings();
+                }
+            };
+            windowOpt.CheckedChanged += (s, e) =>
+            {
+                if (!windowOpt.Checked) return;
+                settings.PrefsStyle = "window";
+                if (saveSettings != null)
+                {
+                    saveSettings();
+                }
+            };
+            var styleNote = new Label
+            {
+                Text = "次に開いたときから" +
+                    "適用されます。",
+                ForeColor = Muted,
+                AutoSize = true,
+                Location = new Point(20, 432),
+                BackColor = Color.Transparent,
+            };
+            page.Controls.Add(styleNote);
+
+            // Window size presets, applied the
+            // moment one is picked. The radios
+            // live in their own panel: radio
+            // grouping follows the container, and
+            // the style radios above are direct
+            // children of the page.
+            var sizeLabel = new Label
+            {
+                Text = "大きさ",
+                ForeColor = Color.White,
+                AutoSize = true,
+                Location = new Point(20, 460),
+                BackColor = Color.Transparent,
+            };
+            page.Controls.Add(sizeLabel);
+            var sizePanel = new Panel
+            {
+                Location = new Point(76, 454),
+                Size = new Size(230, 28),
+                BackColor = Color.Transparent,
+            };
+            string[] sizeKeys =
+                { "small", "medium", "large" };
+            string[] sizeNames =
+                { "小", "中", "大" };
+            for (int i = 0; i < sizeKeys.Length; i++)
+            {
+                string key = sizeKeys[i];
+                var opt = new RadioButton
+                {
+                    Text = sizeNames[i],
+                    ForeColor = Color.White,
+                    BackColor = Color.Transparent,
+                    AutoSize = true,
+                    Location = new Point(i * 56, 4),
+                    Checked =
+                        settings.PrefsSize == key,
+                };
+                opt.CheckedChanged += (s, e) =>
+                {
+                    if (!opt.Checked) return;
+                    settings.PrefsSize = key;
+                    if (saveSettings != null)
+                    {
+                        saveSettings();
+                    }
+                    ApplySizePresetNow(key);
+                };
+                sizePanel.Controls.Add(opt);
+            }
+            page.Controls.Add(sizePanel);
+
+            // Reset, as an ordinary section in the
+            // page flow (it used to be pinned to
+            // the bottom of the window in its own
+            // bar): wipes the profile and every
+            // setting. The host writes a flag and
+            // exits; the wipe itself happens on
+            // the next start, before the profile
+            // is opened (its files are locked
+            // while the app runs).
+            var resetHeading = new Label
+            {
+                Text = "リセット",
+                Font = new Font(Font, FontStyle.Bold),
+                ForeColor = Color.White,
+                AutoSize = true,
+                Location = new Point(20, 500),
+                BackColor = Color.Transparent,
+            };
+            page.Controls.Add(resetHeading);
+            var resetNote = new Label
+            {
+                Text = "プロファイルと設定をすべて" +
+                    "削除して初期状態に戻します。\n" +
+                    "リセット前にエクスポートしておくと、" +
+                    "現在の設定（Control Panel for " +
+                    "Twitter の設定とログイン情報を" +
+                    "含む）を丸ごと復元できます。",
+                ForeColor = Muted,
+                AutoSize = false,
+                Location = new Point(20, 528),
+                Size = new Size(560, 54),
+                BackColor = Color.Transparent,
+            };
+            page.Controls.Add(resetNote);
+            var exportBtn = new Button
+            {
+                Text = "設定をエクスポート",
+                Width = 190,
+                Height = 30,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Field,
+                ForeColor = Color.White,
+                Location = new Point(20, 590),
+            };
+            exportBtn.FlatAppearance.BorderSize = 0;
+            exportBtn.Click += async (s, e) =>
+                await ExportAllSettingsAsync(settings);
+            page.Controls.Add(exportBtn);
+            var importBtn = new Button
+            {
+                Text = "設定をインポート",
+                Width = 190,
+                Height = 30,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Field,
+                ForeColor = Color.White,
+                Location = new Point(222, 590),
+            };
+            importBtn.FlatAppearance.BorderSize = 0;
+            importBtn.Click += async (s, e) =>
+            {
+                if (await ImportAllSettingsAsync(
+                        settings) &&
+                    saveSettings != null)
+                {
+                    saveSettings();
+                }
+                // Reflect the imported values in
+                // this page's own controls.
+                updateBox.Checked =
+                    settings.CheckUpdatesOnStartup;
+                overlayOpt.Checked =
+                    settings.PrefsStyle != "window";
+                windowOpt.Checked =
+                    settings.PrefsStyle == "window";
+            };
+            page.Controls.Add(importBtn);
             var resetBtn = new Button
             {
                 Text = "プロファイルと設定をリセット",
@@ -324,7 +1106,7 @@ namespace Twui
                 BackColor = Field,
                 ForeColor =
                     Color.FromArgb(244, 33, 46),
-                Location = new Point(20, 11),
+                Location = new Point(20, 632),
             };
             resetBtn.FlatAppearance.BorderSize = 0;
             resetBtn.Click += (s, e) =>
@@ -344,9 +1126,327 @@ namespace Twui
                     resetRequested();
                 }
             };
-            bottomBar.Controls.Add(resetBtn);
-            page.Controls.Add(bottomBar);
+            page.Controls.Add(resetBtn);
             return page;
+        }
+
+        // --------------------------------------------------
+        // all-settings backup (app settings + CPT)
+        // --------------------------------------------------
+        private async Task ExportAllSettingsAsync(
+            AppSettings settings)
+        {
+            using (var dialog = new SaveFileDialog
+            {
+                Filter = "JSON ファイル (*.json)|*.json",
+                FileName = "twui-settings-" +
+                    DateTime.Now.ToString("yyyyMMdd") +
+                    ".json",
+                Title = "設定をエクスポート",
+            })
+            {
+                if (dialog.ShowDialog(this) !=
+                    DialogResult.OK)
+                {
+                    return;
+                }
+                try
+                {
+                    var backup =
+                        new Dictionary<string, object>
+                        {
+                            { "app", "twui" },
+                            { "kind",
+                                "settings-backup" },
+                            { "version", 1 },
+                            { "exportedAt",
+                                DateTime.Now.ToString(
+                                    "yyyy-MM-ddTHH:mm:ss") },
+                            { "appSettings",
+                                AppSettingsToDict(
+                                    settings) },
+                            { "cptConfig",
+                                _cpt != null
+                                    ? _cpt.GetConfig()
+                                    : new Dictionary<
+                                        string,
+                                        object>() },
+                            { "cookies",
+                                _exportCookies != null
+                                    ? await
+                                        _exportCookies()
+                                    : new List<Dictionary<
+                                        string,
+                                        object>>() },
+                        };
+                    File.WriteAllText(
+                        dialog.FileName,
+                        PrettyJson(
+                            new JavaScriptSerializer()
+                                .Serialize(backup)),
+                        new UTF8Encoding(false));
+                    MessageBox.Show(
+                        this,
+                        "設定を書き出しました。",
+                        "エクスポート",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Information);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(
+                        this, ex.Message,
+                        "エクスポート失敗",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                }
+            }
+        }
+
+        // Returns true when a backup was read and
+        // applied (the caller then persists the app
+        // settings and refreshes the page).
+        private async Task<bool>
+            ImportAllSettingsAsync(
+                AppSettings settings)
+        {
+            string text;
+            using (var dialog = new OpenFileDialog
+            {
+                Filter = "JSON ファイル (*.json)|*.json",
+                Title = "設定をインポート",
+            })
+            {
+                if (dialog.ShowDialog(this) !=
+                    DialogResult.OK)
+                {
+                    return false;
+                }
+                try
+                {
+                    text = File.ReadAllText(
+                        dialog.FileName);
+                }
+                catch (Exception ex)
+                {
+                    MessageBox.Show(
+                        this, ex.Message,
+                        "インポート失敗",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                    return false;
+                }
+            }
+            try
+            {
+                var root = new JavaScriptSerializer()
+                    .Deserialize<
+                        Dictionary<string, object>>(
+                            text);
+                object appObj;
+                if (!root.TryGetValue(
+                        "appSettings", out appObj) ||
+                    !(appObj is
+                        Dictionary<string, object>))
+                {
+                    MessageBox.Show(
+                        this,
+                        "twui の設定バックアップでは" +
+                        "ないようです。",
+                        "インポート失敗",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                    return false;
+                }
+                ApplyAppSettingsDict(
+                    settings,
+                    (Dictionary<string, object>)appObj);
+                object cptObj;
+                if (root.TryGetValue(
+                        "cptConfig", out cptObj) &&
+                    cptObj is
+                        Dictionary<string, object> &&
+                    _cpt != null)
+                {
+                    _cpt.ApplyImportedConfig(
+                        (Dictionary<string, object>)
+                            cptObj);
+                }
+                // The login session, when the
+                // backup carries one: the host puts
+                // the cookies back and reloads the
+                // page, so no re-login is needed.
+                bool sessionRestored = false;
+                object cookieObj;
+                if (root.TryGetValue(
+                        "cookies", out cookieObj) &&
+                    cookieObj is object[] &&
+                    _importCookies != null)
+                {
+                    var cookies = ((object[])cookieObj)
+                        .OfType<
+                            Dictionary<string, object>>()
+                        .ToList();
+                    if (cookies.Count > 0)
+                    {
+                        await _importCookies(cookies);
+                        sessionRestored = true;
+                    }
+                }
+                MessageBox.Show(
+                    this,
+                    sessionRestored
+                        ? "設定とログイン情報を" +
+                            "読み込みました。\n" +
+                            "ズームなど一部の設定は" +
+                            "再起動後に反映されます。"
+                        : "設定を読み込みました。\n" +
+                            "ズームなど一部の設定は" +
+                            "再起動後に反映されます。",
+                    "インポート",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    this, ex.Message, "インポート失敗",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return false;
+            }
+        }
+
+        private static Dictionary<string, object>
+            AppSettingsToDict(AppSettings s)
+        {
+            return new Dictionary<string, object>
+            {
+                { "checkUpdatesOnStartup",
+                    s.CheckUpdatesOnStartup },
+                { "zoomPercent", s.ZoomPercent },
+                { "downloadMode", s.DownloadMode },
+                { "downloadDir", s.DownloadDir },
+                { "fileNameId", s.FileNameId },
+                { "prefsStyle", s.PrefsStyle },
+                { "prefsSize", s.PrefsSize },
+                { "windowBounds", s.WindowBounds },
+            };
+        }
+
+        private static void ApplyAppSettingsDict(
+            AppSettings s,
+            Dictionary<string, object> d)
+        {
+            object v;
+            if (d.TryGetValue(
+                    "checkUpdatesOnStartup", out v) &&
+                v is bool)
+            {
+                s.CheckUpdatesOnStartup = (bool)v;
+            }
+            if (d.TryGetValue("zoomPercent", out v) &&
+                (v is int || v is long ||
+                    v is double))
+            {
+                int zoom = Convert.ToInt32(v);
+                s.ZoomPercent = Math.Max(50,
+                    Math.Min(200, zoom));
+            }
+            if (d.TryGetValue("downloadMode", out v) &&
+                ((v as string) == "fixed" ||
+                    (v as string) == "ask"))
+            {
+                s.DownloadMode = (string)v;
+            }
+            if (d.TryGetValue("downloadDir", out v) &&
+                v is string)
+            {
+                s.DownloadDir = (string)v;
+            }
+            if (d.TryGetValue("fileNameId", out v) &&
+                ((v as string) == "short" ||
+                    (v as string) == "full" ||
+                    (v as string) == "none"))
+            {
+                s.FileNameId = (string)v;
+            }
+            if (d.TryGetValue("prefsStyle", out v) &&
+                ((v as string) == "overlay" ||
+                    (v as string) == "window"))
+            {
+                s.PrefsStyle = (string)v;
+            }
+            if (d.TryGetValue("prefsSize", out v) &&
+                ((v as string) == "small" ||
+                    (v as string) == "medium" ||
+                    (v as string) == "large"))
+            {
+                s.PrefsSize = (string)v;
+            }
+            if (d.TryGetValue("windowBounds", out v) &&
+                v is string)
+            {
+                s.WindowBounds = (string)v;
+            }
+        }
+
+        private static string PrettyJson(string json)
+        {
+            var sb = new StringBuilder();
+            int indent = 0;
+            bool inString = false;
+            for (int i = 0; i < json.Length; i++)
+            {
+                char c = json[i];
+                if (inString)
+                {
+                    sb.Append(c);
+                    if (c == '\\' && i + 1 < json.Length)
+                    {
+                        sb.Append(json[++i]);
+                    }
+                    else if (c == '"')
+                    {
+                        inString = false;
+                    }
+                    continue;
+                }
+                switch (c)
+                {
+                    case '"':
+                        inString = true;
+                        sb.Append(c);
+                        break;
+                    case '{':
+                    case '[':
+                        sb.Append(c);
+                        indent++;
+                        sb.Append('\n');
+                        sb.Append(new string(' ', indent * 2));
+                        break;
+                    case '}':
+                    case ']':
+                        indent--;
+                        sb.Append('\n');
+                        sb.Append(new string(' ', indent * 2));
+                        sb.Append(c);
+                        break;
+                    case ',':
+                        sb.Append(c);
+                        sb.Append('\n');
+                        sb.Append(new string(' ', indent * 2));
+                        break;
+                    case ':':
+                        sb.Append(": ");
+                        break;
+                    default:
+                        sb.Append(c);
+                        break;
+                }
+            }
+            return sb.ToString();
         }
 
         private Panel BuildDisplayPage(
@@ -809,26 +1909,5 @@ namespace Twui
             page.Controls.Add(openBtn);
         }
 
-        protected override void OnHandleCreated(
-            EventArgs e)
-        {
-            base.OnHandleCreated(e);
-            // Dark title bar + rounded corners, the
-            // same treatment as the other windows.
-            try
-            {
-                int dark = 1;
-                if (DwmSetWindowAttribute(
-                        Handle, 20, ref dark, 4) != 0)
-                {
-                    DwmSetWindowAttribute(
-                        Handle, 19, ref dark, 4);
-                }
-                int round = 2;
-                DwmSetWindowAttribute(
-                    Handle, 33, ref round, 4);
-            }
-            catch { /* cosmetic only */ }
-        }
     }
 }

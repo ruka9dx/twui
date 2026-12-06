@@ -112,20 +112,6 @@ namespace Twui
                 BackColor = Color.Transparent,
             };
             Controls.Add(_updateStatus);
-
-            var closeBtn = new Button
-            {
-                Text = "閉じる",
-                Width = 110,
-                Height = 30,
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Field,
-                ForeColor = Color.White,
-                Location = new Point(310, 276),
-            };
-            closeBtn.FlatAppearance.BorderSize = 0;
-            closeBtn.Click += (s, e) => Close();
-            Controls.Add(closeBtn);
         }
 
         public void SetUpdateStatus(string text)
@@ -170,6 +156,12 @@ namespace Twui
                 catch { /* best-effort */ }
             };
             return link;
+        }
+
+        // No focus rectangles (see MainForm).
+        protected override bool ShowFocusCues
+        {
+            get { return false; }
         }
 
         protected override void OnHandleCreated(
