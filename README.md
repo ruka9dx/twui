@@ -16,7 +16,7 @@ X（旧Twitter）をブラウザなしで軽く見るための、Windows向け�
 
 ## インストール
 
-`twui-setup-vbeta-28.exe`（インストーラー）を実行するか、zip版を展開して `twui.exe` を起動する。メニューの「バージョン情報」からアップデート確認もできる（GitHub Releases を参照）。
+`twui-setup-vbeta-29.exe`（インストーラー）を実行するか、zip版を展開して `twui.exe` を起動する。メニューの「バージョン情報」からアップデート確認もできる（GitHub Releases を参照）。
 
 - 対応環境： Windows 11（.NET Framework 4.8 と WebView2 ランタイムが標準で入っている）
 - インストーラーは管理者権限不要で、`%LOCALAPPDATA%\Programs\twui` に入る

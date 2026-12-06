@@ -17,6 +17,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -81,6 +82,177 @@ namespace Twui
         }
     }
 
+    // twui's own (non-CPT) preferences, edited on the
+    // preferences window's General page and stored as
+    // a tiny JSON file in the state folder. Few enough
+    // values that load/save are deliberately simple:
+    // the file is written by hand and read back by
+    // looking for the values.
+    internal sealed class AppSettings
+    {
+        public bool CheckUpdatesOnStartup = true;
+        public int ZoomPercent = 100;
+        // "fixed": always save into DownloadDir.
+        // "ask": a save dialog for every file.
+        public string DownloadMode = "fixed";
+        // "" means the user's Downloads folder.
+        public string DownloadDir = "";
+        // How much of the tweet id goes into
+        // download file names: "short" (last 6
+        // digits), "full" or "none". Chosen by the
+        // user in the download preferences.
+        public string FileNameId = "short";
+        // "x,y,width,height,maximized" of the main
+        // window, or "" when never captured. The
+        // bounds memory itself is always on (no
+        // setting; the user asked for it that way).
+        public string WindowBounds = "";
+
+        private const string FileName =
+            "app-settings.json";
+
+        public static AppSettings Load(string stateDir)
+        {
+            var settings = new AppSettings();
+            try
+            {
+                string path = Path.Combine(
+                    stateDir, FileName);
+                if (File.Exists(path))
+                {
+                    string text = File.ReadAllText(path)
+                        .Replace(" ", "").Replace("\n", "")
+                        .Replace("\r", "").Replace("\t", "");
+                    if (text.Contains(
+                        "\"checkUpdatesOnStartup\":false"))
+                    {
+                        settings.CheckUpdatesOnStartup =
+                            false;
+                    }
+                    settings.WindowBounds =
+                        ExtractString(text,
+                            "windowBounds");
+                    int zoom = ExtractInt(text,
+                        "zoomPercent");
+                    if (zoom >= 50 && zoom <= 200)
+                    {
+                        settings.ZoomPercent = zoom;
+                    }
+                    string dlMode = ExtractString(
+                        text, "downloadMode");
+                    if (dlMode == "ask" ||
+                        dlMode == "fixed")
+                    {
+                        settings.DownloadMode = dlMode;
+                    }
+                    settings.DownloadDir =
+                        ExtractString(text,
+                            "downloadDir") ?? "";
+                    string fnId = ExtractString(
+                        text, "fileNameId");
+                    if (fnId == "full" ||
+                        fnId == "none" ||
+                        fnId == "short")
+                    {
+                        settings.FileNameId = fnId;
+                    }
+                }
+            }
+            catch { /* defaults apply */ }
+            return settings;
+        }
+
+        private static int ExtractInt(
+            string text, string key)
+        {
+            string marker = "\"" + key + "\":";
+            int start = text.IndexOf(
+                marker, StringComparison.Ordinal);
+            if (start < 0) return -1;
+            start += marker.Length;
+            int end = start;
+            while (end < text.Length &&
+                (char.IsDigit(text[end]) ||
+                    text[end] == '-'))
+            {
+                end++;
+            }
+            int value;
+            if (!int.TryParse(
+                text.Substring(start, end - start),
+                out value))
+            {
+                return -1;
+            }
+            return value;
+        }
+
+        private static string ExtractString(
+            string text, string key)
+        {
+            string marker = "\"" + key + "\":\"";
+            int start = text.IndexOf(
+                marker, StringComparison.Ordinal);
+            if (start < 0) return "";
+            start += marker.Length;
+            int end = text.IndexOf('"', start);
+            if (end < 0) return "";
+            return text.Substring(start, end - start);
+        }
+
+        // Parse WindowBounds into a rectangle plus a
+        // maximized flag. False when absent/invalid.
+        public bool TryGetBounds(
+            out Rectangle bounds, out bool maximized)
+        {
+            bounds = Rectangle.Empty;
+            maximized = false;
+            if (string.IsNullOrEmpty(WindowBounds))
+            {
+                return false;
+            }
+            string[] parts = WindowBounds.Split(',');
+            if (parts.Length != 5) return false;
+            int x, y, w, h, m;
+            if (!int.TryParse(parts[0], out x) ||
+                !int.TryParse(parts[1], out y) ||
+                !int.TryParse(parts[2], out w) ||
+                !int.TryParse(parts[3], out h) ||
+                !int.TryParse(parts[4], out m))
+            {
+                return false;
+            }
+            if (w < 400 || h < 300) return false;
+            bounds = new Rectangle(x, y, w, h);
+            maximized = m != 0;
+            return true;
+        }
+
+        public void Save(string stateDir)
+        {
+            try
+            {
+                Directory.CreateDirectory(stateDir);
+                File.WriteAllText(
+                    Path.Combine(stateDir, FileName),
+                    "{\n  \"checkUpdatesOnStartup\": " +
+                    (CheckUpdatesOnStartup
+                        ? "true" : "false") +
+                    ",\n  \"zoomPercent\": " +
+                    ZoomPercent +
+                    ",\n  \"downloadMode\": \"" +
+                    DownloadMode +
+                    "\",\n  \"downloadDir\": \"" +
+                    DownloadDir +
+                    "\",\n  \"fileNameId\": \"" +
+                    FileNameId +
+                    "\",\n  \"windowBounds\": \"" +
+                    WindowBounds + "\"\n}\n");
+            }
+            catch { /* best-effort */ }
+        }
+    }
+
     internal sealed class MainForm : Form
     {
         private const string CptVersion = "4.99.7";
@@ -100,8 +272,44 @@ namespace Twui
         private static string _stateDir;
         private bool _revealed;
         private string _injectScript;
-        private bool _settingsOpen;
+        private bool _restoreMaximized;
+        private readonly AppSettings _appSettings;
+        // Startup loading indicator: a small bar in
+        // the centre of the window, shown until the
+        // first page is revealed (the WebView stays
+        // hidden until then, so without it the window
+        // is just black for a second or two).
+        private Panel _loading;
+        private Panel _loadingSeg;
+        private Timer _loadingTimer;
+        private int _loadingPos;
+        // Media downloads: the tweet media the host
+        // sniffed from the page's API responses, the
+        // download queue, and the progress overlay in
+        // the window's top-right corner.
+        private readonly
+            Dictionary<string, TweetMedia> _mediaCache =
+                new Dictionary<string, TweetMedia>();
+        private readonly
+            Dictionary<string, string> _userNames =
+                new Dictionary<string, string>();
+        private DownloadManager _downloader;
+        private Panel _dlPanel;
+        private FlowLayoutPanel _dlRows;
+        private Timer _dlHideTimer;
+        private readonly
+            Dictionary<DownloadJob, DlRow> _dlRowByJob =
+                new Dictionary<DownloadJob, DlRow>();
+
+        private sealed class DlRow
+        {
+            public Panel Row;
+            public Label Label;
+            public Panel Fill;
+            public Panel Track;
+        }
         private SettingsForm _settingsForm;
+        private PreferencesForm _preferencesForm;
         private AboutForm _aboutForm;
 
         public MainForm()
@@ -112,6 +320,24 @@ namespace Twui
                 Environment.GetFolderPath(
                     Environment.SpecialFolder.LocalApplicationData),
                 "twui");
+            // A reset requested from the preferences
+            // (General page) wipes the whole state
+            // folder — profile, login, every setting —
+            // before anything reads it. The flag was
+            // written by the previous run just before
+            // it exited, because the profile files
+            // are locked while the app runs.
+            try
+            {
+                if (File.Exists(Path.Combine(
+                    _stateDir, "reset-pending.txt")))
+                {
+                    Directory.Delete(_stateDir, true);
+                    Log("native: profile reset done");
+                }
+            }
+            catch { /* best-effort */ }
+            _appSettings = AppSettings.Load(_stateDir);
 
             Text = "twui";
             BackColor = Color.Black;
@@ -138,6 +364,44 @@ namespace Twui
             catch { /* cosmetic only */ }
             ClientSize = new Size(1500, 900);
             StartPosition = FormStartPosition.CenterScreen;
+            // Restore the last window size/position
+            // (always remembered; there is no toggle).
+            Rectangle savedBounds;
+            bool savedMaximized;
+            if (_appSettings.TryGetBounds(
+                    out savedBounds,
+                    out savedMaximized) &&
+                IsOnScreen(savedBounds))
+            {
+                // A saved rect that covers a whole
+                // screen is a maximized window's rect
+                // (it extends past the edges), however
+                // it got saved; treating it as normal
+                // bounds would bury the title bar
+                // above the screen. Restore it as
+                // maximized instead, with a sane
+                // normal rect underneath.
+                if (CoversScreen(savedBounds))
+                {
+                    savedMaximized = true;
+                    savedBounds = InsetBounds(
+                        savedBounds);
+                }
+                StartPosition =
+                    FormStartPosition.Manual;
+                Bounds = savedBounds;
+                // Maximizing in the constructor does
+                // not stick reliably; OnLoad applies
+                // it once the window exists.
+                _restoreMaximized = savedMaximized;
+                Log("native: bounds restored " +
+                    savedBounds + " max=" +
+                    savedMaximized);
+            }
+            // Keep the saved bounds current as the
+            // window moves and when it closes.
+            ResizeEnd += (s, e) => CaptureBounds();
+            FormClosing += (s, e) => CaptureBounds();
             try
             {
                 Icon = Icon.ExtractAssociatedIcon(
@@ -154,10 +418,10 @@ namespace Twui
             var settingsItem = new ToolStripMenuItem("設定");
             settingsItem.ForeColor = Color.White;
             var cptItem = new ToolStripMenuItem(
-                "Control Panel for Twitter 設定...");
+                "環境設定...");
             cptItem.ForeColor = Color.White;
             cptItem.ShortcutKeyDisplayString = "Ctrl+,";
-            cptItem.Click += (s, e) => OpenSettings();
+            cptItem.Click += (s, e) => OpenPreferences();
             var reloadItem = new ToolStripMenuItem(
                 "ページを再読み込み");
             reloadItem.ForeColor = Color.White;
@@ -188,8 +452,113 @@ namespace Twui
             // reveals the view anyway after a few seconds.
             _web.Visible = false;
             Controls.Add(_web);
+            // Dismiss an open menu drop-down when the
+            // page is clicked. The main path is the
+            // page's own mousedown report (see the
+            // injected script's 'twui:page-click');
+            // this GotFocus hook covers the cases
+            // where a click also moves focus into the
+            // WebView (e.g. after a dialog had it).
+            _web.GotFocus += (s, e) =>
+                CloseOpenMenuDropDowns();
+
+            // Startup loading bar (see the field
+            // comment). A thin track with an accent
+            // segment sliding across it; real progress
+            // is not measurable here (WebView2 start +
+            // first navigation + CPT applying), so it
+            // is indeterminate.
+            _loadingSeg = new Panel
+            {
+                Width = 54,
+                Height = 4,
+                BackColor =
+                    Color.FromArgb(29, 155, 240),
+                Location = new Point(0, 0),
+            };
+            _loading = new Panel
+            {
+                Width = 180,
+                Height = 4,
+                BackColor =
+                    Color.FromArgb(47, 51, 54),
+            };
+            _loading.Controls.Add(_loadingSeg);
+            Controls.Add(_loading);
+            _loading.BringToFront();
+            _loadingPos = -54;
+            _loadingTimer = new Timer
+            {
+                Interval = 30,
+            };
+            _loadingTimer.Tick += (s, e) =>
+            {
+                _loadingPos += 6;
+                if (_loadingPos > _loading.Width)
+                {
+                    _loadingPos = -_loadingSeg.Width;
+                }
+                _loadingSeg.Location =
+                    new Point(_loadingPos, 0);
+            };
+            _loadingTimer.Start();
+
+            // Download progress overlay (top-right).
+            // Hidden until the first download starts;
+            // rows are added per file and the panel
+            // fades out a few seconds after the queue
+            // drains.
+            _dlRows = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                FlowDirection =
+                    FlowDirection.TopDown,
+                WrapContents = false,
+                BackColor =
+                    Color.FromArgb(20, 20, 25),
+                Padding = new Padding(6),
+                Margin = Padding.Empty,
+            };
+            _dlPanel = new Panel
+            {
+                Width = 324,
+                Height = 60,
+                BackColor =
+                    Color.FromArgb(20, 20, 25),
+                Visible = false,
+            };
+            _dlPanel.Controls.Add(_dlRows);
+            Controls.Add(_dlPanel);
+            _dlHideTimer = new Timer
+            {
+                Interval = 2600,
+            };
+            _dlHideTimer.Tick += (s, e) =>
+            {
+                _dlHideTimer.Stop();
+                _dlRows.Controls.Clear();
+                _dlRowByJob.Clear();
+                _dlPanel.Visible = false;
+            };
+            _downloader = new DownloadManager(this);
+            _downloader.JobStarted += OnDlStarted;
+            _downloader.JobProgress += OnDlProgress;
+            _downloader.JobFinished += OnDlFinished;
+            _downloader.QueueDrained += () =>
+            {
+                _dlHideTimer.Stop();
+                _dlHideTimer.Start();
+            };
+
             LayoutWeb();
-            Resize += (s, e) => LayoutWeb();
+            CenterLoading();
+            LayoutDlPanel();
+            Resize += (s, e) =>
+            {
+                LayoutWeb();
+                CenterLoading();
+                LayoutDlPanel();
+            };
             Load += OnLoad;
         }
 
@@ -198,6 +567,1106 @@ namespace Twui
             int top = _menu.Height;
             _web.SetBounds(0, top, ClientSize.Width,
                 Math.Max(0, ClientSize.Height - top));
+        }
+
+        private void CenterLoading()
+        {
+            if (_loading == null) return;
+            _loading.Location = new Point(
+                Math.Max(0,
+                    (ClientSize.Width -
+                        _loading.Width) / 2),
+                Math.Max(0,
+                    (ClientSize.Height -
+                        _loading.Height) / 2));
+        }
+
+        private void HideLoading()
+        {
+            if (_loadingTimer != null)
+            {
+                _loadingTimer.Stop();
+            }
+            if (_loading != null)
+            {
+                _loading.Visible = false;
+            }
+        }
+
+        // --------------------------------------------------
+        // media downloads
+        // --------------------------------------------------
+
+        // JavaScriptSerializer's untyped array
+        // representation is not relied on anywhere:
+        // every JSON array goes through this, which
+        // accepts ArrayList, object[] and any other
+        // enumerable. (An earlier build cast arrays
+        // to ArrayList directly and silently dropped
+        // every payload when the cast missed.)
+        private static List<object> AsObjectList(
+            object value)
+        {
+            var list = new List<object>();
+            var enumerable = value as
+                System.Collections.IEnumerable;
+            if (enumerable != null &&
+                !(value is string))
+            {
+                foreach (var item in enumerable)
+                {
+                    list.Add(item);
+                }
+            }
+            return list;
+        }
+
+        // Media maps posted by the in-page sniffer
+        // (media-sniff.js): {"users": {id: name},
+        // "tweets": {id: {"author": id, "items":
+        // [{"url", "ext", "video"}]}}}. Merged into
+        // the cache the download button consults.
+        private void HandleMediaMessage(string payload)
+        {
+            try
+            {
+                var ser = new JavaScriptSerializer();
+                var root = ser.DeserializeObject(
+                    payload)
+                    as Dictionary<string, object>;
+                if (root == null) return;
+                int added = 0;
+                lock (_mediaCache)
+                {
+                    object usersObj;
+                    if (root.TryGetValue(
+                        "users", out usersObj))
+                    {
+                        var users = usersObj
+                            as Dictionary<
+                                string, object>;
+                        if (users != null)
+                        {
+                            foreach (var kv in users)
+                            {
+                                var name =
+                                    kv.Value as string;
+                                if (name != null)
+                                {
+                                    _userNames[
+                                        kv.Key] = name;
+                                }
+                            }
+                        }
+                    }
+                    object tweetsObj;
+                    if (root.TryGetValue(
+                        "tweets", out tweetsObj))
+                    {
+                        var tweets = tweetsObj
+                            as Dictionary<
+                                string, object>;
+                        if (tweets != null)
+                        {
+                            foreach (var kv in tweets)
+                            {
+                                if (MergeTweetMedia(
+                                    kv.Key, kv.Value))
+                                {
+                                    added++;
+                                }
+                            }
+                        }
+                    }
+                }
+                if (added > 0)
+                {
+                    Log("native: media map: +" +
+                        added + " (total " +
+                        _mediaCache.Count + ")");
+                }
+            }
+            catch { /* a bad map is ignored */ }
+        }
+
+        // Merge one tweet entry from a sniffer map
+        // into the cache. True when the tweet is new.
+        private bool MergeTweetMedia(
+            string tweetId, object entryObj)
+        {
+            var entry = entryObj
+                as Dictionary<string, object>;
+            if (entry == null) return false;
+            object itemsObj;
+            if (!entry.TryGetValue(
+                "items", out itemsObj))
+            {
+                return false;
+            }
+            var arr = AsObjectList(itemsObj);
+            if (arr.Count == 0)
+            {
+                return false;
+            }
+            bool isNew = !_mediaCache.ContainsKey(
+                tweetId);
+            TweetMedia tm;
+            if (isNew)
+            {
+                tm = new TweetMedia();
+                _mediaCache[tweetId] = tm;
+            }
+            else
+            {
+                tm = _mediaCache[tweetId];
+            }
+            object authorObj;
+            if (tm.AuthorId == null &&
+                entry.TryGetValue(
+                    "author", out authorObj))
+            {
+                tm.AuthorId = authorObj as string;
+            }
+            foreach (var itemObj in arr)
+            {
+                var itemDict = itemObj
+                    as Dictionary<string, object>;
+                if (itemDict == null) continue;
+                object urlObj;
+                if (!itemDict.TryGetValue(
+                    "url", out urlObj))
+                {
+                    continue;
+                }
+                var url = urlObj as string;
+                if (url == null) continue;
+                bool known = false;
+                foreach (var existing in tm.Items)
+                {
+                    if (existing.Url == url)
+                    {
+                        known = true;
+                        break;
+                    }
+                }
+                if (known) continue;
+                object extObj;
+                object videoObj;
+                tm.Items.Add(new MediaItem
+                {
+                    Url = url,
+                    Ext = (itemDict.TryGetValue(
+                            "ext", out extObj)
+                        ? extObj as string
+                        : null) ?? ".bin",
+                    IsVideo = itemDict.TryGetValue(
+                            "video", out videoObj) &&
+                        videoObj is bool &&
+                        (bool)videoObj,
+                });
+            }
+            return isNew;
+        }
+
+        // The page-side download button was clicked.
+        // Payload: {"id": "<tweet id>", "images":
+        // ["<orig photo url>", ...]} — the images are
+        // a fallback for when nothing else has this
+        // tweet's media.
+        private async void HandleDownloadMessage(
+            string payload)
+        {
+            Log("native: download payload len=" +
+                payload.Length + " head=" +
+                (payload.Length > 160
+                    ? payload.Substring(0, 160)
+                    : payload));
+            string id = null;
+            var images = new List<string>();
+            List<object> payloadItems = null;
+            string authorName = null;
+            int diagImgs = -1;
+            int diagVideos = -1;
+            string diagSrcs = "";
+            try
+            {
+                var ser =
+                    new JavaScriptSerializer();
+                var dict = ser.DeserializeObject(
+                    payload)
+                    as Dictionary<string, object>;
+                if (dict != null)
+                {
+                    object idObj;
+                    if (dict.TryGetValue(
+                        "id", out idObj))
+                    {
+                        id = idObj as string;
+                    }
+                    object itemsObj;
+                    if (dict.TryGetValue(
+                        "items", out itemsObj))
+                    {
+                        payloadItems =
+                            AsObjectList(itemsObj);
+                    }
+                    object authorObj;
+                    if (dict.TryGetValue(
+                        "authorName", out authorObj))
+                    {
+                        authorName =
+                            authorObj as string;
+                    }
+                    object diagObj;
+                    if (dict.TryGetValue(
+                        "diag", out diagObj))
+                    {
+                        var diagDict = diagObj
+                            as Dictionary<
+                                string, object>;
+                        if (diagDict != null)
+                        {
+                            object dv;
+                            if (diagDict.TryGetValue(
+                                "imgs", out dv) &&
+                                dv != null)
+                            {
+                                diagImgs =
+                                    Convert.ToInt32(
+                                        dv);
+                            }
+                            if (diagDict.TryGetValue(
+                                "videos", out dv) &&
+                                dv != null)
+                            {
+                                diagVideos =
+                                    Convert.ToInt32(
+                                        dv);
+                            }
+                            object srcsObj;
+                            if (diagDict.TryGetValue(
+                                "srcs", out srcsObj))
+                            {
+                                var parts =
+                                    new List<string>();
+                                foreach (var s in
+                                    AsObjectList(
+                                        srcsObj))
+                                {
+                                    var str =
+                                        s as string;
+                                    if (str != null)
+                                    {
+                                        parts.Add(
+                                            str);
+                                    }
+                                }
+                                diagSrcs =
+                                    string.Join(
+                                        " | ", parts);
+                            }
+                        }
+                    }
+                    object imgsObj;
+                    if (dict.TryGetValue(
+                        "images", out imgsObj))
+                    {
+                        foreach (var u in
+                            AsObjectList(imgsObj))
+                        {
+                            var s = u as string;
+                            if (s != null)
+                            {
+                                images.Add(s);
+                            }
+                        }
+                    }
+                }
+            }
+            catch { /* fall through with what we have */ }
+
+            // Media the page fetched directly for
+            // this tweet (the syndication endpoint)
+            // joins the cache like sniffed data.
+            if (id != null && payloadItems != null &&
+                payloadItems.Count > 0)
+            {
+                lock (_mediaCache)
+                {
+                    MergeTweetMedia(id,
+                        new Dictionary<string, object>
+                        {
+                            { "items", payloadItems },
+                        });
+                }
+            }
+            var items = new List<MediaItem>();
+            string author = null;
+            if (id != null)
+            {
+                lock (_mediaCache)
+                {
+                    TweetMedia tm;
+                    if (_mediaCache.TryGetValue(
+                        id, out tm))
+                    {
+                        items.AddRange(tm.Items);
+                        string name;
+                        if (tm.AuthorId != null &&
+                            _userNames.TryGetValue(
+                                tm.AuthorId, out name))
+                        {
+                            author = name;
+                        }
+                        if (author == null)
+                        {
+                            author =
+                                tm.AuthorScreenName;
+                        }
+                    }
+                }
+            }
+            if (authorName != null)
+            {
+                author = authorName;
+            }
+            Log("native: download click: id=" +
+                (id ?? "null") + " domImages=" +
+                images.Count + " cached=" +
+                items.Count + " imgs=" + diagImgs +
+                " videos=" + diagVideos +
+                " srcs=" + diagSrcs);
+            if (items.Count == 0 && id != null)
+            {
+                // The reliable path: ask the
+                // syndication endpoint from the host.
+                // (The page's own fetch to it is
+                // blocked by x.com's CSP; verified
+                // from the logs — sniffed and
+                // page-fetched media both came up
+                // empty while the endpoint itself
+                // answers fine.)
+                var fetched =
+                    await FetchSyndicationAsync(id);
+                if (fetched != null)
+                {
+                    lock (_mediaCache)
+                    {
+                        TweetMedia tm;
+                        if (!_mediaCache.TryGetValue(
+                            id, out tm))
+                        {
+                            tm = new TweetMedia();
+                            _mediaCache[id] = tm;
+                        }
+                        if (tm.AuthorScreenName ==
+                            null)
+                        {
+                            tm.AuthorScreenName =
+                                fetched
+                                    .AuthorScreenName;
+                        }
+                        foreach (var fi in
+                            fetched.Items)
+                        {
+                            bool known = false;
+                            foreach (var existing
+                                in tm.Items)
+                            {
+                                if (existing.Url ==
+                                    fi.Url)
+                                {
+                                    known = true;
+                                    break;
+                                }
+                            }
+                            if (!known)
+                            {
+                                tm.Items.Add(fi);
+                            }
+                        }
+                        items.AddRange(tm.Items);
+                    }
+                    if (author == null)
+                    {
+                        author =
+                            fetched.AuthorScreenName;
+                    }
+                    Log("native: syndication: " +
+                        fetched.Items.Count +
+                        " item(s) for " + id);
+                }
+            }
+            if (items.Count == 0)
+            {
+                foreach (var url in images)
+                {
+                    items.Add(new MediaItem
+                    {
+                        Url = url,
+                        Ext = ExtOfUrl(url),
+                        IsVideo = false,
+                    });
+                }
+            }
+            if (items.Count == 0)
+            {
+                ShowDlNotice(
+                    "メディアが見つかりませんでした");
+                Log("native: download: no media " +
+                    "for tweet " + (id ?? "?"));
+                return;
+            }
+
+            bool ask =
+                _appSettings.DownloadMode == "ask";
+            string dir = DownloadFolder();
+            // File names carry the tweet id as
+            // chosen in the download preferences:
+            // last 6 digits (default), the full
+            // id, or none.
+            string idPart;
+            if (_appSettings.FileNameId == "none")
+            {
+                idPart = "";
+            }
+            else if (
+                _appSettings.FileNameId == "full")
+            {
+                idPart = (id ?? "media") + "_";
+            }
+            else
+            {
+                string shortId = id ?? "media";
+                if (shortId.Length > 6)
+                {
+                    shortId = shortId.Substring(
+                        shortId.Length - 6);
+                }
+                idPart = shortId + "_";
+            }
+            string prefix =
+                (author != null
+                    ? SanitizeFileName(author) + "_"
+                    : "") +
+                idPart;
+            for (int i = 0; i < items.Count; i++)
+            {
+                string fileName = prefix +
+                    (i + 1) + items[i].Ext;
+                var job = new DownloadJob
+                {
+                    Url = items[i].Url,
+                    SuggestedName = fileName,
+                    AskPath = ask,
+                    TargetPath = ask
+                        ? null
+                        : DownloadManager.UniquePath(
+                            dir, fileName),
+                };
+                _downloader.Enqueue(job);
+            }
+            Log("native: download: queued " +
+                items.Count + " file(s) for tweet " +
+                (id ?? "?"));
+        }
+
+        private static readonly HttpClient _syndHttp =
+            CreateSyndHttp();
+
+        private static HttpClient CreateSyndHttp()
+        {
+            var http = new HttpClient();
+            http.DefaultRequestHeaders.UserAgent
+                .ParseAdd(
+                    "Mozilla/5.0 (Windows NT 10.0; " +
+                    "Win64; x64) twui");
+            http.Timeout =
+                TimeSpan.FromSeconds(15);
+            return http;
+        }
+
+        // The token the official embed widget
+        // computes for the syndication endpoint:
+        // ((id / 1e15) * PI) in base 36, with the
+        // zeros and the dot stripped. (The endpoint
+        // is lenient about it, but compute it
+        // properly anyway.)
+        private static string SyndicationToken(
+            string id)
+        {
+            double d;
+            if (!double.TryParse(id,
+                NumberStyles.Float,
+                CultureInfo.InvariantCulture,
+                out d))
+            {
+                return "x";
+            }
+            double t = (d / 1e15) * Math.PI;
+            const string digits =
+                "0123456789abcdefghijklmnopqrstuvwxyz";
+            long ip = (long)Math.Floor(t);
+            double frac = t - ip;
+            var sb = new StringBuilder();
+            if (ip == 0)
+            {
+                sb.Append('0');
+            }
+            else
+            {
+                var rev = new StringBuilder();
+                while (ip > 0)
+                {
+                    rev.Append(
+                        digits[(int)(ip % 36)]);
+                    ip /= 36;
+                }
+                for (int i = rev.Length - 1;
+                    i >= 0; i--)
+                {
+                    sb.Append(rev[i]);
+                }
+            }
+            sb.Append('.');
+            int count = 0;
+            while (frac > 0 && count < 30)
+            {
+                frac *= 36;
+                int digit = (int)Math.Floor(frac);
+                if (digit < 0) digit = 0;
+                if (digit > 35) digit = 35;
+                sb.Append(digits[digit]);
+                frac -= digit;
+                count++;
+            }
+            return sb.ToString()
+                .Replace("0", "")
+                .Replace(".", "");
+        }
+
+        private async Task<TweetMedia>
+            FetchSyndicationAsync(string id)
+        {
+            try
+            {
+                string token = SyndicationToken(id);
+                string url =
+                    "https://cdn.syndication" +
+                    ".twimg.com/tweet-result?id=" +
+                    id + "&lang=en&token=" + token;
+                string json;
+                using (var resp = await _syndHttp
+                    .GetAsync(url))
+                {
+                    json = await resp.Content
+                        .ReadAsStringAsync();
+                    Log("native: syndication: " +
+                        "HTTP " +
+                        (int)resp.StatusCode +
+                        " len=" + json.Length +
+                        " token=" + token);
+                }
+                var ser = new JavaScriptSerializer
+                {
+                    MaxJsonLength = int.MaxValue,
+                };
+                var root = ser.DeserializeObject(
+                    json)
+                    as Dictionary<string, object>;
+                if (root == null)
+                {
+                    Log("native: syndication: " +
+                        "root not an object; head=" +
+                        json.Substring(0, Math.Min(
+                            160, json.Length)));
+                    return null;
+                }
+                var tm = new TweetMedia();
+                object userObj;
+                if (root.TryGetValue(
+                    "user", out userObj))
+                {
+                    var user = userObj
+                        as Dictionary<string, object>;
+                    if (user != null)
+                    {
+                        object sn;
+                        if (user.TryGetValue(
+                            "screen_name", out sn))
+                        {
+                            tm.AuthorScreenName =
+                                sn as string;
+                        }
+                    }
+                }
+                object mdObj;
+                if (root.TryGetValue(
+                    "mediaDetails", out mdObj))
+                {
+                    var arr = AsObjectList(mdObj);
+                    Log("native: syndication: " +
+                        "mediaDetails=" + arr.Count);
+                    foreach (var m in arr)
+                    {
+                        var item = BuildSyndItem(
+                            m as Dictionary<
+                                string, object>);
+                        if (item != null)
+                        {
+                            tm.Items.Add(item);
+                        }
+                    }
+                }
+                else
+                {
+                    Log("native: syndication: " +
+                        "no mediaDetails key; " +
+                        "keys=" + root.Count +
+                        " head=" + json.Substring(0,
+                            Math.Min(160,
+                                json.Length)));
+                }
+                return tm.Items.Count > 0
+                    ? tm
+                    : null;
+            }
+            catch (Exception ex)
+            {
+                Log("native: syndication failed " +
+                    "for " + id + ": " + ex.Message);
+                return null;
+            }
+        }
+
+        // One mediaDetails entry -> MediaItem, the
+        // same rules as the in-page scripts: photos
+        // at original size, videos at the highest
+        // bitrate MP4 variant.
+        private static MediaItem BuildSyndItem(
+            Dictionary<string, object> media)
+        {
+            if (media == null) return null;
+            object typeObj;
+            string type = media.TryGetValue(
+                "type", out typeObj)
+                ? typeObj as string
+                : null;
+            if (type == "photo")
+            {
+                object urlObj;
+                var url = media.TryGetValue(
+                    "media_url_https", out urlObj)
+                    ? urlObj as string
+                    : null;
+                if (string.IsNullOrEmpty(url))
+                {
+                    return null;
+                }
+                return new MediaItem
+                {
+                    Url = url +
+                        (url.Contains("?")
+                            ? "&name=orig"
+                            : "?name=orig"),
+                    Ext = ExtOfUrl(url),
+                    IsVideo = false,
+                };
+            }
+            if (type == "video" ||
+                type == "animated_gif")
+            {
+                object infoObj;
+                if (!media.TryGetValue(
+                    "video_info", out infoObj))
+                {
+                    return null;
+                }
+                var info = infoObj
+                    as Dictionary<string, object>;
+                if (info == null) return null;
+                object variantsObj;
+                if (!info.TryGetValue(
+                    "variants", out variantsObj))
+                {
+                    return null;
+                }
+                var variants =
+                    AsObjectList(variantsObj);
+                if (variants.Count == 0) return null;
+                string bestUrl = null;
+                long bestBitrate = -1;
+                foreach (var v in variants)
+                {
+                    var variant = v
+                        as Dictionary<string, object>;
+                    if (variant == null) continue;
+                    object ctObj;
+                    if ((variant.TryGetValue(
+                        "content_type", out ctObj)
+                            ? ctObj as string
+                            : null) != "video/mp4")
+                    {
+                        continue;
+                    }
+                    object vUrlObj;
+                    var vUrl = variant.TryGetValue(
+                        "url", out vUrlObj)
+                        ? vUrlObj as string
+                        : null;
+                    if (vUrl == null) continue;
+                    long bitrate = 0;
+                    object bObj;
+                    if (variant.TryGetValue(
+                        "bitrate", out bObj) &&
+                        bObj != null)
+                    {
+                        try
+                        {
+                            bitrate =
+                                Convert.ToInt64(
+                                    bObj);
+                        }
+                        catch { bitrate = 0; }
+                    }
+                    if (bitrate > bestBitrate)
+                    {
+                        bestBitrate = bitrate;
+                        bestUrl = vUrl;
+                    }
+                }
+                if (bestUrl == null) return null;
+                return new MediaItem
+                {
+                    Url = bestUrl,
+                    Ext = ".mp4",
+                    IsVideo = true,
+                };
+            }
+            return null;
+        }
+
+        private string DownloadFolder()
+        {
+            if (!string.IsNullOrEmpty(
+                _appSettings.DownloadDir))
+            {
+                return _appSettings.DownloadDir;
+            }
+            return Path.Combine(
+                Environment.GetFolderPath(
+                    Environment.SpecialFolder
+                        .UserProfile),
+                "Downloads");
+        }
+
+        private static string SanitizeFileName(
+            string name)
+        {
+            foreach (char c in
+                Path.GetInvalidFileNameChars())
+            {
+                name = name.Replace(c, '_');
+            }
+            return name;
+        }
+
+        private static string ExtOfUrl(string url)
+        {
+            string path = url.Split('?')[0];
+            int dot = path.LastIndexOf('.');
+            int slash = path.LastIndexOf('/');
+            if (dot > slash && dot >= 0)
+            {
+                return path.Substring(dot)
+                    .ToLowerInvariant();
+            }
+            return ".bin";
+        }
+
+        // --------------------------------------------------
+        // download progress overlay (top-right)
+        // --------------------------------------------------
+
+        private void LayoutDlPanel()
+        {
+            if (_dlPanel == null) return;
+            _dlPanel.Location = new Point(
+                Math.Max(0,
+                    ClientSize.Width -
+                        _dlPanel.Width - 10),
+                _menu.Height + 10);
+        }
+
+        private void ShowDlPanel()
+        {
+            _dlHideTimer.Stop();
+            LayoutDlPanel();
+            _dlPanel.Visible = true;
+            _dlPanel.BringToFront();
+        }
+
+        private void FitDlPanel()
+        {
+            int rows = _dlRows.Controls.Count;
+            _dlPanel.Height =
+                Math.Min(12 + rows * 40, 252);
+        }
+
+        private DlRow AddDlRow(string text)
+        {
+            var row = new Panel
+            {
+                Width = 308,
+                Height = 36,
+                BackColor = Color.Transparent,
+                Margin = new Padding(0, 0, 0, 4),
+            };
+            var label = new Label
+            {
+                Text = text,
+                ForeColor = Color.White,
+                Font = new Font("Yu Gothic UI", 8f),
+                AutoSize = false,
+                Location = new Point(2, 0),
+                Size = new Size(304, 15),
+                AutoEllipsis = true,
+                BackColor = Color.Transparent,
+            };
+            var fill = new Panel
+            {
+                Width = 0,
+                Height = 4,
+                BackColor =
+                    Color.FromArgb(29, 155, 240),
+                Location = new Point(0, 0),
+            };
+            var track = new Panel
+            {
+                Location = new Point(2, 20),
+                Size = new Size(304, 4),
+                BackColor =
+                    Color.FromArgb(47, 51, 54),
+            };
+            track.Controls.Add(fill);
+            row.Controls.Add(label);
+            row.Controls.Add(track);
+            _dlRows.Controls.Add(row);
+            FitDlPanel();
+            return new DlRow
+            {
+                Row = row,
+                Label = label,
+                Fill = fill,
+                Track = track,
+            };
+        }
+
+        private void ShowDlNotice(string text)
+        {
+            ShowDlPanel();
+            var row = AddDlRow(text);
+            row.Track.Visible = false;
+            _dlHideTimer.Stop();
+            _dlHideTimer.Start();
+        }
+
+        private void OnDlStarted(DownloadJob job)
+        {
+            ShowDlPanel();
+            _dlRowByJob[job] = AddDlRow(
+                DisplayName(job) + " — 0%");
+        }
+
+        private void OnDlProgress(DownloadJob job)
+        {
+            DlRow row;
+            if (!_dlRowByJob.TryGetValue(
+                job, out row))
+            {
+                return;
+            }
+            UpdateDlRow(job, row);
+        }
+
+        private void OnDlFinished(DownloadJob job)
+        {
+            DlRow row;
+            if (!_dlRowByJob.TryGetValue(
+                job, out row))
+            {
+                return;
+            }
+            if (job.Done)
+            {
+                row.Fill.Width = row.Track.Width;
+                row.Label.Text = "✓ " +
+                    DisplayName(job);
+            }
+            else if (job.Skipped)
+            {
+                row.Label.Text = "スキップ: " +
+                    DisplayName(job);
+            }
+            else
+            {
+                row.Label.Text = "✗ 失敗: " +
+                    DisplayName(job);
+            }
+            Log("native: download " +
+                (job.Done
+                    ? "done: " + job.SavedPath
+                    : job.Skipped
+                        ? "skipped: " +
+                            DisplayName(job)
+                        : "FAILED: " + job.Url));
+        }
+
+        private void UpdateDlRow(
+            DownloadJob job, DlRow row)
+        {
+            if (job.TotalBytes > 0)
+            {
+                int pct = (int)(job.DoneBytes * 100 /
+                    job.TotalBytes);
+                row.Fill.Width = (int)(
+                    row.Track.Width *
+                    job.DoneBytes /
+                    job.TotalBytes);
+                row.Label.Text = DisplayName(job) +
+                    " — " + pct + "%";
+            }
+            else
+            {
+                row.Label.Text = DisplayName(job) +
+                    " — " +
+                    (job.DoneBytes / 1024) + " KB";
+            }
+        }
+
+        private static string DisplayName(
+            DownloadJob job)
+        {
+            if (job.SavedPath != null)
+            {
+                return Path.GetFileName(
+                    job.SavedPath);
+            }
+            if (job.TargetPath != null)
+            {
+                return Path.GetFileName(
+                    job.TargetPath);
+            }
+            return job.SuggestedName;
+        }
+
+        private static bool IsOnScreen(
+            Rectangle rect)
+        {
+            foreach (var screen in Screen.AllScreens)
+            {
+                if (screen.WorkingArea.IntersectsWith(
+                    rect))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // True when the rect covers (or extends past)
+        // the working area of the screen it belongs
+        // to — the signature of a maximized window's
+        // rect, which is larger than the screen and
+        // offset above/left of it.
+        private static bool CoversScreen(
+            Rectangle rect)
+        {
+            var wa = Screen.FromRectangle(rect)
+                .WorkingArea;
+            return rect.X <= wa.X &&
+                rect.Y <= wa.Y &&
+                rect.Width >= wa.Width &&
+                rect.Height >= wa.Height;
+        }
+
+        // Shrink a screen-covering rect to a sane
+        // normal window rect inside the working
+        // area, to sit underneath a maximized state.
+        private static Rectangle InsetBounds(
+            Rectangle rect)
+        {
+            var wa = Screen.FromRectangle(rect)
+                .WorkingArea;
+            int w = Math.Min(
+                Math.Max(400, wa.Width - 80),
+                rect.Width);
+            int h = Math.Min(
+                Math.Max(300, wa.Height - 80),
+                rect.Height);
+            return new Rectangle(
+                wa.X + (wa.Width - w) / 2,
+                wa.Y + (wa.Height - h) / 2, w, h);
+        }
+
+        // Record the main window's current bounds
+        // (the normal bounds when maximized or
+        // minimized) into the app settings and save.
+        // Runs on resize/move end and on close; the
+        // values are applied on the next launch.
+        private void CaptureBounds()
+        {
+            try
+            {
+                var b = WindowState ==
+                        FormWindowState.Normal
+                    ? Bounds
+                    : RestoreBounds;
+                if (b.Width < 100 || b.Height < 100)
+                {
+                    return;
+                }
+                bool maximized = WindowState ==
+                    FormWindowState.Maximized;
+                // Never record a screen-covering rect
+                // as normal bounds (see the restore
+                // side for what that does to the
+                // title bar).
+                if (!maximized && CoversScreen(b))
+                {
+                    return;
+                }
+                _appSettings.WindowBounds =
+                    b.X + "," + b.Y + "," +
+                    b.Width + "," + b.Height + "," +
+                    (maximized ? "1" : "0");
+                _appSettings.Save(_stateDir);
+                Log("native: bounds captured " +
+                    _appSettings.WindowBounds);
+            }
+            catch { /* best-effort */ }
+        }
+
+        // Close any open drop-down of the menu bar.
+        // Called for clicks on the page (reported by
+        // the injected script, or via the WebView
+        // taking focus): those clicks land in
+        // WebView2's process window, so the menu
+        // never sees the outside click that would
+        // normally dismiss it.
+        private void CloseOpenMenuDropDowns()
+        {
+            foreach (ToolStripItem item in _menu.Items)
+            {
+                var dropItem =
+                    item as ToolStripDropDownItem;
+                if (dropItem != null &&
+                    dropItem.DropDown != null &&
+                    dropItem.DropDown.Visible)
+                {
+                    dropItem.DropDown.Close();
+                }
+            }
         }
 
         private static void Log(string msg)
@@ -214,6 +1683,29 @@ namespace Twui
 
         private async void OnLoad(object sender, EventArgs e)
         {
+            // Apply a remembered maximized state now
+            // that the window exists (setting it in
+            // the constructor does not stick).
+            if (_restoreMaximized)
+            {
+                WindowState =
+                    FormWindowState.Maximized;
+            }
+            // Make WebView2's audio sessions show up as
+            // "twui" in the Windows volume mixer instead
+            // of "Microsoft Edge WebView2". All of that
+            // work runs on MixerBranding's own background
+            // thread; Start only arms its timer.
+            //
+            // DISABLED for now: the first background
+            // build started fine but the process died
+            // shortly after the window appeared, and the
+            // mixer passes are the prime suspect (an
+            // uncatchable fault inside a Core Audio call
+            // would kill the process without a managed
+            // exception). Re-enable once the crash point
+            // is identified from the log.
+            // MixerBranding.Start(Log);
             try
             {
                 await InitAsync();
@@ -251,6 +1743,15 @@ namespace Twui
                     var env = await CoreWebView2Environment
                         .CreateAsync(null, userData);
                     await _web.EnsureCoreWebView2Async(env);
+                    // The saved zoom (Display page of
+                    // the preferences).
+                    try
+                    {
+                        _web.ZoomFactor =
+                            _appSettings.ZoomPercent /
+                            100.0;
+                    }
+                    catch { /* cosmetic */ }
                     last = null;
                     break;
                 }
@@ -267,6 +1768,24 @@ namespace Twui
             Log("native: webview2 ready");
 
             core.Settings.IsStatusBarEnabled = false;
+            // The media sniffer runs as a
+            // document-created script so it can wrap
+            // fetch/XHR before the page's code and
+            // catch even the first timeline load; it
+            // reports tweet media back through
+            // 'twui:media:' messages.
+            try
+            {
+                await core
+                    .AddScriptToExecuteOnDocumentCreatedAsync(
+                        ReadAsset("media-sniff.js"));
+                Log("native: media sniffer armed");
+            }
+            catch (Exception ex)
+            {
+                Log("native: media sniffer failed: " +
+                    ex.Message);
+            }
             core.NewWindowRequested += OnNewWindow;
             core.NavigationStarting += OnNavStarting;
             core.WebMessageReceived += (s, a) =>
@@ -277,7 +1796,32 @@ namespace Twui
                         a.TryGetWebMessageAsString();
                     if (msg == "twui:open-settings")
                     {
-                        OpenSettings();
+                        OpenPreferences();
+                        return;
+                    }
+                    if (msg.StartsWith(
+                        "twui:download:",
+                        StringComparison.Ordinal))
+                    {
+                        HandleDownloadMessage(
+                            msg.Substring(
+                                "twui:download:"
+                                    .Length));
+                        return;
+                    }
+                    if (msg.StartsWith(
+                        "twui:media:",
+                        StringComparison.Ordinal))
+                    {
+                        HandleMediaMessage(
+                            msg.Substring(
+                                "twui:media:".Length));
+                        return;
+                    }
+                    if (msg == "twui:page-click")
+                    {
+                        // Not logged: one per click.
+                        CloseOpenMenuDropDowns();
                         return;
                     }
                     Log("native: page: " + msg);
@@ -525,14 +2069,19 @@ namespace Twui
             _aboutForm.ShowDialog(this);
         }
 
-        private async void OpenSettings()
+        private async void OpenPreferences()
         {
-            if (_settingsOpen || _web.CoreWebView2 == null)
+            if (_web.CoreWebView2 == null)
             {
                 return;
             }
-            _settingsOpen = true;
-            Log("native: settings opening");
+            if (_preferencesForm != null &&
+                _preferencesForm.Visible)
+            {
+                _preferencesForm.Activate();
+                return;
+            }
+            Log("native: preferences opening");
             try
             {
                 if (_settingsForm == null)
@@ -543,24 +2092,64 @@ namespace Twui
                 var cfg = await ReadConfigAsync();
                 _settingsForm.SetConfig(cfg);
                 // Changes are applied live while the
-                // dialog is open (like the official
+                // window is open (like the official
                 // options page), so there is nothing to
                 // collect when it closes.
                 _settingsForm.ApplyConfig =
                     json => PostConfigLive(json);
-                _settingsForm.ShowDialog(this);
+                if (_preferencesForm == null)
+                {
+                    _preferencesForm =
+                        new PreferencesForm(
+                            _settingsForm, _appDir,
+                            _stateDir, _appSettings,
+                            () => _appSettings.Save(
+                                _stateDir),
+                            pct =>
+                            {
+                                try
+                                {
+                                    _web.ZoomFactor =
+                                        pct / 100.0;
+                                }
+                                catch { /* not ready */ }
+                            },
+                            () =>
+                            {
+                                // Reset: flag it and
+                                // exit; the next start
+                                // wipes the state
+                                // folder (see the
+                                // constructor).
+                                try
+                                {
+                                    Directory
+                                        .CreateDirectory(
+                                            _stateDir);
+                                    File.WriteAllText(
+                                        Path.Combine(
+                                            _stateDir,
+                                            "reset-pending" +
+                                            ".txt"),
+                                        "reset");
+                                }
+                                catch { /* best-effort */ }
+                                Close();
+                            });
+                }
+                // Modeless; stays open until the
+                // user closes it manually.
+                _preferencesForm.Show(this);
+                _preferencesForm.Activate();
             }
             catch (Exception ex)
             {
-                Log("native: settings failed: " + ex);
+                Log("native: preferences failed: " + ex);
                 MessageBox.Show(
-                    "設定を開けませんでした。\n" + ex.Message,
+                    "環境設定を開けませんでした。\n" +
+                    ex.Message,
                     "twui", MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
-            }
-            finally
-            {
-                _settingsOpen = false;
             }
         }
 
@@ -632,11 +2221,17 @@ namespace Twui
             // page becomes visible.
             await Task.Delay(900);
             _web.Visible = true;
+            HideLoading();
             Log("native: revealed");
             // One silent update check per launch; it
             // only speaks up when a newer release
-            // exists. (RevealSoon runs once.)
-            _ = CheckForUpdateAsync(false);
+            // exists. (RevealSoon runs once.) Can be
+            // turned off on the General page of the
+            // preferences window.
+            if (_appSettings.CheckUpdatesOnStartup)
+            {
+                _ = CheckForUpdateAsync(false);
+            }
             // Prebuild the settings dialog in the
             // background of the UI thread so opening it
             // later is instant (building 119 rows on
@@ -667,6 +2262,7 @@ namespace Twui
             {
                 _revealed = true;
                 _web.Visible = true;
+                HideLoading();
                 Log("native: revealed (fallback)");
             }
         }
@@ -777,6 +2373,10 @@ namespace Twui
             sb.Append("  try {\n");
             sb.Append(extra);
             sb.Append("\n  } catch (e) { rep('extra-error', e); }\n");
+            string mediaDl = ReadAsset("media-dl.js");
+            sb.Append("  try {\n");
+            sb.Append(mediaDl);
+            sb.Append("\n  } catch (e) { rep('mediadl-error', e); }\n");
             // Ctrl+, opens the host's settings dialog.
             sb.Append("  window.addEventListener('keydown',\n");
             sb.Append("    function (e) {\n");
@@ -788,6 +2388,21 @@ namespace Twui
             sb.Append("            'twui:open-settings');\n");
             sb.Append("        } catch (err) {}\n");
             sb.Append("      }\n");
+            sb.Append("    }, true);\n");
+            // Any mousedown on the page tells the
+            // host to dismiss an open menu drop-down:
+            // the click itself lands in WebView2's
+            // process window, so neither the menu's
+            // outside-click dismissal nor the host's
+            // focus events ever see it (the WebView
+            // usually already has focus, so GotFocus
+            // does not fire again either).
+            sb.Append("  window.addEventListener('mousedown',\n");
+            sb.Append("    function (e) {\n");
+            sb.Append("        try {\n");
+            sb.Append("          window.chrome.webview.postMessage(\n");
+            sb.Append("            'twui:page-click');\n");
+            sb.Append("        } catch (err) {}\n");
             sb.Append("    }, true);\n");
             sb.Append("})();\n");
             return sb.ToString();

@@ -419,7 +419,7 @@ namespace Twui
         // A gear icon for this dialog's title bar,
         // drawn once (the app icon belongs to the
         // main window).
-        private static Icon GearIcon()
+        internal static Icon GearIcon()
         {
             if (_gearIcon != null) return _gearIcon;
             _gearBitmap = new Bitmap(32, 32);
@@ -562,6 +562,12 @@ namespace Twui
         // {"settings": {...}} and/or {"enabled": bool}.
         public Action<string> ApplyConfig;
 
+        // Raised by the Close button when this form
+        // is hosted inside another window; the host
+        // then hides itself. Standalone, the button
+        // closes this form as before.
+        public event Action CloseRequested;
+
         // True while SetConfig/Import push values into
         // the editors, so programmatic changes do not
         // bounce back to the page as user edits.
@@ -641,7 +647,12 @@ namespace Twui
             // rectangle around it).
             var closeBtn = MakeButton("閉じる", 110, true);
             closeBtn.Location = new Point(498, 11);
-            closeBtn.Click += (s, e) => Close();
+            closeBtn.Click += (s, e) =>
+            {
+                var handler = CloseRequested;
+                if (handler != null) handler();
+                else Close();
+            };
             bottom.Controls.Add(closeBtn);
             Controls.Add(bottom);
 
