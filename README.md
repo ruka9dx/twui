@@ -48,3 +48,59 @@ This project uses a **custom versioning system**: versions are named `vbeta-N`, 
 - **vbeta-29** – Media downloads from tweets.
 
 Note: `v1.0` is intentionally not used yet — the beta counter keeps incrementing until the app feels finished.
+
+---
+
+<details>
+<summary>🇯🇵 日本語版</summary>
+
+### twui
+
+**Windows向けの軽量Xクライアント**
+
+ブラウザなしでX（旧Twitter）を見られる、小さなネイティブアプリ。
+
+もともとはブラウザのメモリ食いが嫌で作り始めたけど、今はControl Panel for Twitter内蔵のちゃんとしたクライアントになった！
+
+![.NET Framework](https://img.shields.io/badge/.NET_Framework-4.8-512BD4?style=flat-square&logo=dotnet&logoColor=white) ![C#](https://img.shields.io/badge/C%23-239120?style=flat-square&logo=csharp&logoColor=white) ![Windows](https://img.shields.io/badge/Windows-0078D6?style=flat-square&logo=windows&logoColor=white) ![GitHub release](https://img.shields.io/github/v/release/ruka9dx/twui?style=flat-square) ![Downloads](https://img.shields.io/github/downloads/ruka9dx/twui/total?style=flat-square)
+
+---
+
+### 🛠 特徴
+
+- 🎛️ **Control Panel for Twitter内蔵** – CPT v4.99.7をネイティブな設定ページ（119項目、グループ折りたたみ＋検索付き）で操作できる。変更は即時反映され、公式JSON形式のインポート／エクスポートにも対応。
+- ⬇️ **メディアダウンロード** – ツイートから画像は原寸、動画は取得できる中で最も高画質で保存できる。進捗は画面上に表示される。
+- 🎨 **アクセントカラー** – 6色のプリセット＋カスタムカラーを、アプリ全体に加えてX本体（ボタン・リンク・下線）にも適用。CPT設定とは独立した仕組みなので、CPTのエクスポートには含まれない。
+- 🌐 **3言語対応** – アプリもインストーラーも日本語 / English / 한국어。設定ウィンドウを閉じずにその場で切り替わる。
+- 🪶 **軽量** – WebView2で動く小さな単一exe。ブラウザもElectronも不要で、プロファイルと設定は `%LOCALAPPDATA%\twui` に保存される。
+- 💾 **設定のバックアップ** – 環境設定から全設定（アプリ設定＋CPT設定）をエクスポート／インポートできる。
+
+---
+
+twuiはWebView2でx.comを表示し、Control Panel for Twitterを注入する。そのためタイムラインの見た目と挙動はブラウザで使っているときのまま——ブラウザ本体なしで使える。
+
+---
+
+### 📥 ダウンロード
+
+[Releases](https://github.com/ruka9dx/twui/releases) ページから `twui-setup-vbeta-XX.exe`（インストーラー、管理者権限不要）かzip版をダウンロードする。対応環境はWindows 11（.NET Framework 4.8とWebView2ランタイムはいずれも標準搭載）。アップデートの確認はアプリ内の「バージョン情報」からできる。
+
+---
+
+### 📄 ライセンス
+
+個人プロジェクトで、そのまま公開している。[Control Panel for Twitter](https://github.com/insin/control-panel-for-twitter) はMITライセンスの別プロジェクトであり、twuiはそのスクリプトを同梱せず、初回起動時に公式リリースから取得してキャッシュする方式にしている。
+
+---
+
+### 📦 バージョン表記
+
+このプロジェクトは独自のバージョン表記を使っている： `vbeta-N` の N は更新した回数そのもの。
+
+- **vbeta-31** – UIの言語設定（日本語 / English / 한국어）、アプリとX本体へのアクセントカラー、インストーラーの言語選択。
+- **vbeta-30** – 環境設定のモーダル表示、全設定のバックアップと復元。
+- **vbeta-29** – ツイートからのメディアダウンロード。
+
+注記： `v1.0` はまだ付けない方針で、アプリが完成形に近づくまでbetaのカウンタを回していく。
+
+</details>
