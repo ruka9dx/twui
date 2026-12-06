@@ -89,16 +89,52 @@ namespace Twui
                 }
             }
             catch { /* icon is cosmetic */ }
-            var title = new Label
+            // The wordmark logo (the same
+            // pre-rendered image the title bar
+            // and the installer use), with the
+            // plain label as a fallback.
+            Control title = null;
+            try
             {
-                Text = "twui",
-                Font = new Font("Yu Gothic UI", 20f,
-                    FontStyle.Bold),
-                ForeColor = Color.White,
-                AutoSize = true,
-                Location = new Point(96, 14),
-                BackColor = Color.Transparent,
-            };
+                var asm = typeof(AboutForm).Assembly;
+                using (var s = asm
+                    .GetManifestResourceStream(
+                        "wordmark.png"))
+                {
+                    if (s != null)
+                    {
+                        title = new PictureBox
+                        {
+                            Image = new Bitmap(
+                                Image.FromStream(s)),
+                            Location =
+                                new Point(96, 16),
+                            Size =
+                                new Size(88, 40),
+                            SizeMode =
+                                PictureBoxSizeMode
+                                    .Zoom,
+                            BackColor =
+                                Color.Transparent,
+                        };
+                    }
+                }
+            }
+            catch { /* fall back to the label */ }
+            if (title == null)
+            {
+                title = new Label
+                {
+                    Text = "twui",
+                    Font = new Font(
+                        "Yu Gothic UI", 20f,
+                        FontStyle.Bold),
+                    ForeColor = Color.White,
+                    AutoSize = true,
+                    Location = new Point(96, 14),
+                    BackColor = Color.Transparent,
+                };
+            }
             Controls.Add(title);
             var ver = new Label
             {

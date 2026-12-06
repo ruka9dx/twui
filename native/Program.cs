@@ -318,6 +318,34 @@ namespace Twui
         private static extern int DwmSetWindowAttribute(
             IntPtr hwnd, int attr, ref int value, int size);
 
+        [System.Runtime.InteropServices
+            .DllImport("user32.dll")]
+        private static extern int
+            GetSystemMetrics(int index);
+
+        [System.Runtime.InteropServices
+            .DllImport("user32.dll")]
+        private static extern bool ReleaseCapture();
+
+        [System.Runtime.InteropServices
+            .DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(
+            IntPtr hwnd, int msg, IntPtr wParam,
+            IntPtr lParam);
+
+        // The custom title bar's height. (The
+        // form looks borderless but keeps its
+        // caption styles — see CreateParams —
+        // and strips the non-client area in
+        // WM_NCCALCSIZE, so Aero Snap and the
+        // native resize borders keep working.)
+        private const int TitleBarHeight = 48;
+
+        private Panel _titleBar;
+        private CaptionButton _captionMin;
+        private CaptionButton _captionMax;
+        private CaptionButton _captionClose;
+
         [System.Runtime.InteropServices.DllImport("gdi32.dll")]
         private static extern IntPtr
             CreateRoundRectRgn(int x1, int y1,
@@ -332,9 +360,8 @@ namespace Twui
         // Dim backdrop for the overlay-style
         // preferences; null while it is closed.
         private Form _shade;
-        // Floating chrome over the page (the menu
-        // bar is gone): reload at the top-left,
-        // settings at the bottom-left.
+        // Chrome buttons that live in the
+        // custom title bar: reload and settings.
         private Button _reloadBtn;
         private Button _settingsBtn;
         private static string _appDir;
@@ -421,6 +448,12 @@ namespace Twui
 
             Text = "twui";
             BackColor = Color.Black;
+            // No system title bar: a slim custom
+            // one is built below (Discord-style),
+            // black like the page so it reads as
+            // part of the app.
+            FormBorderStyle = FormBorderStyle.None;
+            MinimumSize = new Size(480, 360);
             // Dark title bar to match the app (the white
             // strip Windows draws by default).
             try
@@ -584,18 +617,15 @@ namespace Twui
                 _dlHideTimer.Start();
             };
 
-            // Floating chrome over the page (there
-            // is no menu bar anymore): a reload
-            // button at the top-left and a settings
-            // button at the bottom-left, styled
-            // after ytm-rs's corner controls.
+            // The reload and settings buttons;
+            // both move into the custom title
+            // bar when it is built below.
             _reloadBtn = new RoundButton
             {
                 Text = "↻",
                 Font = new Font(
-                    "Segoe UI Symbol", 14f),
-                Size = new Size(38, 38),
-                Location = new Point(10, 10),
+                    "Segoe UI Symbol", 13f),
+                Size = new Size(34, 34),
                 ForeColor = Color.White,
                 TabStop = false,
                 Cursor = Cursors.Hand,
@@ -610,19 +640,15 @@ namespace Twui
                 try { _web.CoreWebView2.Reload(); }
                 catch { /* not ready yet */ }
             };
-            Controls.Add(_reloadBtn);
-            _reloadBtn.BringToFront();
 
             _settingsBtn = new RoundButton
             {
                 Text = Loc.T("設定"),
                 Font = new Font("Yu Gothic UI", 9f),
-                Size = new Size(104, 38),
+                Size = new Size(100, 32),
                 ForeColor = Color.White,
                 TabStop = false,
                 Cursor = Cursors.Hand,
-                Anchor = AnchorStyles.Left |
-                    AnchorStyles.Bottom,
             };
             try
             {
@@ -640,18 +666,142 @@ namespace Twui
                     _settingsBtn.Height + 1,
                     _settingsBtn.Height,
                     _settingsBtn.Height));
-            _settingsBtn.Location = new Point(
-                10, ClientSize.Height - 48);
             _settingsBtn.Click +=
                 (s, e) => OpenPreferences();
-            Controls.Add(_settingsBtn);
-            _settingsBtn.BringToFront();
 
+            // The custom title bar: icon +
+            // wordmark on the left (the drag
+            // area), the three caption buttons
+            // on the right. Black, like the
+            // page, so it blends in.
+            _titleBar = new Panel
+            {
+                BackColor = Color.Black,
+                Height = TitleBarHeight,
+            };
+            var titleIcon = new PictureBox
+            {
+                Size = new Size(30, 30),
+                Location = new Point(12, 9),
+                SizeMode =
+                    PictureBoxSizeMode.Zoom,
+            };
+            try
+            {
+                var asm = typeof(MainForm)
+                    .Assembly;
+                using (var s = asm
+                    .GetManifestResourceStream(
+                        "twui-icon.png"))
+                {
+                    if (s != null)
+                    {
+                        titleIcon.Image =
+                            new Bitmap(
+                                Image.FromStream(
+                                    s));
+                    }
+                }
+            }
+            catch { /* icon is cosmetic */ }
+            // The wordmark: a pre-rendered logo
+            // image in the icon's own design —
+            // rounded letterforms in its cyan,
+            // with the same soft glow. (A plain
+            // label next to the icon read as
+            // system text, not as a logo.)
+            Control titleText;
+            PictureBox wordmark = null;
+            try
+            {
+                var asm = typeof(MainForm)
+                    .Assembly;
+                using (var s = asm
+                    .GetManifestResourceStream(
+                        "wordmark.png"))
+                {
+                    if (s != null)
+                    {
+                        wordmark =
+                            new PictureBox
+                            {
+                                Image =
+                                    new Bitmap(
+                                        Image
+                                        .FromStream(
+                                            s)),
+                                SizeMode =
+                                    PictureBoxSizeMode
+                                        .Zoom,
+                                Location =
+                                    new Point(
+                                        50, 11),
+                                Size =
+                                    new Size(
+                                        60, 26),
+                            };
+                    }
+                }
+            }
+            catch { /* fall back to the label */ }
+            if (wordmark != null)
+            {
+                titleText = wordmark;
+            }
+            else
+            {
+                titleText = new Label
+                {
+                    Text = "twui",
+                    ForeColor = Color.FromArgb(
+                        231, 233, 234),
+                    Font = new Font(
+                        "Yu Gothic UI", 14f,
+                        FontStyle.Bold),
+                    Location = new Point(50, 0),
+                    Size = new Size(
+                        64, TitleBarHeight),
+                    TextAlign =
+                        ContentAlignment
+                            .MiddleLeft,
+                };
+            }
+            _captionMin = new CaptionButton(
+                CaptionGlyph.Minimize);
+            _captionMax = new CaptionButton(
+                CaptionGlyph.Maximize);
+            _captionClose = new CaptionButton(
+                CaptionGlyph.Close);
+            _captionMin.Click += (s, e) =>
+                WindowState =
+                    FormWindowState.Minimized;
+            _captionMax.Click +=
+                (s, e) => ToggleMaximize();
+            _captionClose.Click +=
+                (s, e) => Close();
+            _titleBar.Controls.Add(titleIcon);
+            _titleBar.Controls.Add(titleText);
+            _titleBar.Controls.Add(_reloadBtn);
+            _titleBar.Controls.Add(_settingsBtn);
+            _titleBar.Controls.Add(_captionMin);
+            _titleBar.Controls.Add(_captionMax);
+            _titleBar.Controls.Add(_captionClose);
+            _titleBar.MouseDown +=
+                OnTitleBarMouseDown;
+            titleText.MouseDown +=
+                OnTitleBarMouseDown;
+            titleIcon.MouseDown +=
+                OnTitleBarMouseDown;
+            Controls.Add(_titleBar);
+            _titleBar.BringToFront();
+
+            LayoutTitleBar();
             LayoutWeb();
             CenterLoading();
             LayoutDlPanel();
             Resize += (s, e) =>
             {
+                LayoutTitleBar();
                 LayoutWeb();
                 CenterLoading();
                 LayoutDlPanel();
@@ -659,13 +809,166 @@ namespace Twui
             Load += OnLoad;
         }
 
+        private void LayoutTitleBar()
+        {
+            if (_titleBar == null) return;
+            _titleBar.SetBounds(0, 0,
+                ClientSize.Width,
+                TitleBarHeight);
+            // Left cluster: reload and settings
+            // sit right of the wordmark,
+            // vertically centered in the bar.
+            _reloadBtn.Location = new Point(
+                122,
+                (TitleBarHeight -
+                    _reloadBtn.Height) / 2);
+            _settingsBtn.Location = new Point(
+                164,
+                (TitleBarHeight -
+                    _settingsBtn.Height) / 2);
+            int w = ClientSize.Width;
+            _captionClose.SetBounds(
+                w - 46, 0, 46, TitleBarHeight);
+            _captionMax.SetBounds(
+                w - 92, 0, 46, TitleBarHeight);
+            _captionMin.SetBounds(
+                w - 138, 0, 46, TitleBarHeight);
+            _captionMax.Glyph =
+                WindowState ==
+                    FormWindowState.Maximized
+                    ? CaptionGlyph.Restore
+                    : CaptionGlyph.Maximize;
+        }
+
+        // Dragging the custom title bar moves
+        // the window through the real caption
+        // code path (so snap and the
+        // drag-from-maximized restore come
+        // free); a double-click toggles
+        // maximize; the top few pixels resize
+        // instead.
+        private void OnTitleBarMouseDown(
+            object sender, MouseEventArgs e)
+        {
+            if (e.Button != MouseButtons.Left)
+            {
+                return;
+            }
+            if (e.Clicks >= 2)
+            {
+                ToggleMaximize();
+                return;
+            }
+            ReleaseCapture();
+            SendMessage(Handle, 0xA1,
+                (IntPtr)2, IntPtr.Zero);
+        }
+
+        private void ToggleMaximize()
+        {
+            WindowState =
+                WindowState ==
+                    FormWindowState.Maximized
+                    ? FormWindowState.Normal
+                    : FormWindowState.Maximized;
+        }
+
+        // The window LOOKS borderless but
+        // keeps the standard caption styles:
+        // without WS_CAPTION the system refuses
+        // Aero Snap (drag-to-top maximize,
+        // Win+arrows), and without
+        // WS_THICKFRAME the native resize
+        // borders go away. The visible frame
+        // is stripped in WM_NCCALCSIZE below,
+        // so nothing of them is ever drawn.
+        protected override CreateParams
+            CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.Style |=
+                    0x00C00000 |  // WS_CAPTION
+                    0x00040000 |  // WS_THICKFRAME
+                    0x00080000 |  // WS_SYSMENU
+                    0x00020000 |  // WS_MINIMIZEBOX
+                    0x00010000;   // WS_MAXIMIZEBOX
+                return cp;
+            }
+        }
+
+        protected override void WndProc(
+            ref Message m)
+        {
+            if (m.Msg == 0x83)
+            {
+                // WM_NCCALCSIZE: declare the
+                // whole window rect to be client
+                // area, so the caption and frame
+                // the styles above would draw
+                // take no space. When maximized
+                // the window rect overhangs the
+                // screen by the frame thickness;
+                // inset by that much so the page
+                // lands exactly on the visible
+                // area instead of being clipped.
+                try
+                {
+                    if (m.WParam != IntPtr.Zero &&
+                        WindowState ==
+                            FormWindowState
+                                .Maximized)
+                    {
+                        int frame =
+                            GetSystemMetrics(32) +
+                            GetSystemMetrics(92);
+                        var rect =
+                            (NcRect)Marshal
+                            .PtrToStructure(
+                                m.LParam,
+                                typeof(NcRect));
+                        rect.Left += frame;
+                        rect.Top += frame;
+                        rect.Right -= frame;
+                        rect.Bottom -= frame;
+                        Marshal.StructureToPtr(
+                            rect, m.LParam,
+                            true);
+                    }
+                    m.Result = IntPtr.Zero;
+                    return;
+                }
+                catch { /* fall through */ }
+            }
+            base.WndProc(ref m);
+        }
+
+        [System.Runtime.InteropServices
+            .StructLayout(System.Runtime
+                .InteropServices.LayoutKind
+                .Sequential)]
+        private struct NcRect
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
         private void LayoutWeb()
         {
-            // No menu bar: the page fills the
-            // whole window; the corner buttons
-            // float over it.
-            _web.SetBounds(0, 0, ClientSize.Width,
-                ClientSize.Height);
+            // Below the custom title bar; the
+            // corner buttons float over the
+            // page. (Resizing is the system's:
+            // the frame styles are intact, so
+            // the page can run to the edges.)
+            _web.SetBounds(
+                0, TitleBarHeight,
+                Math.Max(0, ClientSize.Width),
+                Math.Max(0,
+                    ClientSize.Height -
+                        TitleBarHeight));
         }
 
         private void CenterLoading()
@@ -1494,7 +1797,7 @@ namespace Twui
                 Math.Max(0,
                     ClientSize.Width -
                         _dlPanel.Width - 10),
-                10);
+                TitleBarHeight + 10);
         }
 
         private void ShowDlPanel()
@@ -3252,6 +3555,173 @@ namespace Twui
     // are drawn by hand here; the window Region
     // (set by the host) clips the corners, and
     // nothing else is painted at all.
+    internal enum CaptionGlyph
+    {
+        Minimize,
+        Maximize,
+        Restore,
+        Close,
+    }
+
+    // One of the custom title bar's caption
+    // buttons (minimize / maximize / restore /
+    // close). The glyph is drawn with plain
+    // GDI lines so it stays crisp at any DPI
+    // without depending on an icon font.
+    internal sealed class CaptionButton : Control
+    {
+        private bool _hot;
+        private bool _down;
+        private CaptionGlyph _glyph;
+
+        public CaptionButton(CaptionGlyph glyph)
+        {
+            _glyph = glyph;
+            SetStyle(
+                ControlStyles.UserPaint |
+                ControlStyles.OptimizedDoubleBuffer |
+                ControlStyles.AllPaintingInWmPaint |
+                ControlStyles.SupportsTransparentBackColor,
+                true);
+            BackColor = Color.Transparent;
+            TabStop = false;
+            Cursor = Cursors.Default;
+        }
+
+        public CaptionGlyph Glyph
+        {
+            get { return _glyph; }
+            set
+            {
+                if (_glyph != value)
+                {
+                    _glyph = value;
+                    Invalidate();
+                }
+            }
+        }
+
+        protected override void OnMouseEnter(
+            EventArgs e)
+        {
+            base.OnMouseEnter(e);
+            _hot = true;
+            Invalidate();
+        }
+
+        protected override void OnMouseLeave(
+            EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            _hot = false;
+            _down = false;
+            Invalidate();
+        }
+
+        protected override void OnMouseDown(
+            MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            if (e.Button == MouseButtons.Left)
+            {
+                _down = true;
+                Invalidate();
+            }
+        }
+
+        protected override void OnMouseUp(
+            MouseEventArgs e)
+        {
+            base.OnMouseUp(e);
+            _down = false;
+            Invalidate();
+        }
+
+        protected override void OnPaint(
+            PaintEventArgs e)
+        {
+            var g = e.Graphics;
+            if (_hot || _down)
+            {
+                Color bg;
+                if (_glyph == CaptionGlyph.Close)
+                {
+                    bg = _down
+                        ? Color.FromArgb(
+                            153, 22, 35)
+                        : Color.FromArgb(
+                            232, 17, 35);
+                }
+                else
+                {
+                    bg = _down
+                        ? Color.FromArgb(
+                            63, 68, 72)
+                        : Color.FromArgb(
+                            47, 51, 54);
+                }
+                using (var brush =
+                    new SolidBrush(bg))
+                {
+                    g.FillRectangle(brush,
+                        ClientRectangle);
+                }
+            }
+            g.SmoothingMode =
+                System.Drawing.Drawing2D
+                .SmoothingMode.AntiAlias;
+            int cx = Width / 2;
+            int cy = Height / 2;
+            using (var pen = new Pen(
+                Color.FromArgb(231, 233, 234),
+                1f))
+            {
+                switch (_glyph)
+                {
+                    case CaptionGlyph.Minimize:
+                        g.DrawLine(pen,
+                            cx - 5, cy,
+                            cx + 5, cy);
+                        break;
+                    case CaptionGlyph.Maximize:
+                        g.DrawRectangle(pen,
+                            cx - 5, cy - 5,
+                            10, 10);
+                        break;
+                    case CaptionGlyph.Restore:
+                        // The rear square, then
+                        // the front one filled
+                        // with the bar's black so
+                        // it reads as overlapping.
+                        g.DrawRectangle(pen,
+                            cx - 2, cy - 6,
+                            8, 8);
+                        using (var brush =
+                            new SolidBrush(
+                                Color.Black))
+                        {
+                            g.FillRectangle(
+                                brush,
+                                cx - 6, cy - 2,
+                                9, 9);
+                        }
+                        g.DrawRectangle(pen,
+                            cx - 6, cy - 2,
+                            9, 9);
+                        break;
+                    case CaptionGlyph.Close:
+                        g.DrawLine(pen,
+                            cx - 5, cy - 5,
+                            cx + 5, cy + 5);
+                        g.DrawLine(pen,
+                            cx + 5, cy - 5,
+                            cx - 5, cy + 5);
+                        break;
+                }
+            }
+        }
+    }
+
     internal sealed class RoundButton : Button
     {
         public Image GlyphImage;

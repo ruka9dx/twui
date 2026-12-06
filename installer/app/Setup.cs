@@ -522,16 +522,52 @@ namespace TwuiSetup
             catch { /* icon is cosmetic */ }
             Controls.Add(icon);
 
-            var title = new Label
+            // The wordmark logo (the same
+            // pre-rendered image the app's title
+            // bar uses), with the plain label as
+            // a fallback.
+            Control title = null;
+            try
             {
-                Text = "twui",
-                Font = new Font("Yu Gothic UI", 20f,
-                    FontStyle.Bold),
-                ForeColor = Color.White,
-                AutoSize = true,
-                Location = new Point(102, 22),
-                BackColor = Color.Transparent,
-            };
+                using (var s = Assembly
+                    .GetExecutingAssembly()
+                    .GetManifestResourceStream(
+                        "wordmark.png"))
+                {
+                    if (s != null)
+                    {
+                        title = new PictureBox
+                        {
+                            Image =
+                                Image.FromStream(s),
+                            SizeMode =
+                                PictureBoxSizeMode
+                                    .Zoom,
+                            Size =
+                                new Size(92, 41),
+                            Location =
+                                new Point(100, 24),
+                            BackColor =
+                                Color.Transparent,
+                        };
+                    }
+                }
+            }
+            catch { /* fall back to the label */ }
+            if (title == null)
+            {
+                title = new Label
+                {
+                    Text = "twui",
+                    Font = new Font(
+                        "Yu Gothic UI", 20f,
+                        FontStyle.Bold),
+                    ForeColor = Color.White,
+                    AutoSize = true,
+                    Location = new Point(102, 22),
+                    BackColor = Color.Transparent,
+                };
+            }
             Controls.Add(title);
             _subLabel = new Label
             {
