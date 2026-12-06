@@ -362,7 +362,7 @@ namespace Twui
         private Form _shade;
         // Chrome buttons that live in the
         // custom title bar: reload and settings.
-        private Button _reloadBtn;
+        private ReloadButton _reloadBtn;
         private Button _settingsBtn;
         private static string _appDir;
         private static string _stateDir;
@@ -620,11 +620,8 @@ namespace Twui
             // The reload and settings buttons;
             // both move into the custom title
             // bar when it is built below.
-            _reloadBtn = new RoundButton
+            _reloadBtn = new ReloadButton
             {
-                Text = "↻",
-                Font = new Font(
-                    "Segoe UI Symbol", 13f),
                 Size = new Size(34, 34),
                 ForeColor = Color.White,
                 TabStop = false,
@@ -637,8 +634,17 @@ namespace Twui
                     _reloadBtn.Height + 1));
             _reloadBtn.Click += (s, e) =>
             {
-                try { _web.CoreWebView2.Reload(); }
-                catch { /* not ready yet */ }
+                _reloadBtn.StartSpin();
+                try
+                {
+                    _web.CoreWebView2.Reload();
+                }
+                catch
+                {
+                    // Not ready yet: no load is
+                    // coming, so don't spin.
+                    _reloadBtn.StopSpin();
+                }
             };
 
             _settingsBtn = new RoundButton
@@ -2303,6 +2309,12 @@ namespace Twui
         private async void OnNavCompleted(object sender,
             CoreWebView2NavigationCompletedEventArgs a)
         {
+            // A finished load settles the reload
+            // button's spin (success or not).
+            if (_reloadBtn != null)
+            {
+                _reloadBtn.StopSpin();
+            }
             if (!a.IsSuccess)
             {
                 Log("native: nav failed: " +
@@ -3722,10 +3734,10 @@ namespace Twui
         }
     }
 
-    internal sealed class RoundButton : Button
+    internal class RoundButton : Button
     {
         public Image GlyphImage;
-        private bool _hover;
+        protected bool _hover;
 
         protected override void OnMouseEnter(
             EventArgs e)
@@ -3771,11 +3783,18 @@ namespace Twui
             using (var path = PillPath(fillRect))
             using (var brush = new SolidBrush(
                 _hover
-                    ? Color.FromArgb(42, 46, 54)
-                    : Color.FromArgb(30, 30, 36)))
+                    ? Color.FromArgb(24, 24, 24)
+                    : Color.Black))
             {
+                // Not hovered: the title bar's
+                // own black, so the button
+                // blends into the bar and only
+                // the glyph shows. Hovered: X's
+                // own nav-item hover gray, just
+                // a step above the black.
                 g.FillPath(brush, path);
             }
+            var fg = ForeColor;
             if (GlyphImage != null)
             {
                 int iy = (Height -
@@ -3784,7 +3803,7 @@ namespace Twui
                 var textRect = new Rectangle(
                     38, 0, Width - 42, Height);
                 TextRenderer.DrawText(g, Text,
-                    Font, textRect, ForeColor,
+                    Font, textRect, fg,
                     TextFormatFlags.Left |
                     TextFormatFlags.VerticalCenter |
                     TextFormatFlags.NoPrefix);
@@ -3792,7 +3811,7 @@ namespace Twui
             else
             {
                 TextRenderer.DrawText(g, Text,
-                    Font, rect, ForeColor,
+                    Font, rect, fg,
                     TextFormatFlags.HorizontalCenter |
                     TextFormatFlags.VerticalCenter |
                     TextFormatFlags.NoPrefix);
@@ -3810,6 +3829,156 @@ namespace Twui
                 d, d, 270, 180);
             path.CloseFigure();
             return path;
+        }
+    }
+
+    // The title bar's reload button. The
+    // arrow is drawn (an arc plus an open
+    // chevron head, in the symbol glyph's
+    // style) rather than taken from a font:
+    // a font glyph's ring center cannot be
+    // recovered reliably — the head biases
+    // every estimate (bounds center, circle
+    // fits) — and spinning around anything
+    // but the ring's true center wobbles.
+    // Drawn around the button's own center,
+    // the axis is exact by construction.
+    // StartSpin rotates it until the host
+    // reports the load finished (StopSpin),
+    // with a timeout so it never spins
+    // forever.
+    internal sealed class ReloadButton
+        : RoundButton
+    {
+        private readonly Timer _spinTimer;
+        private float _angle;
+        private int _spinStart;
+
+        public ReloadButton()
+        {
+            _spinTimer = new Timer
+            {
+                Interval = 30,
+            };
+            _spinTimer.Tick += (s, e) =>
+            {
+                if (Environment.TickCount -
+                        _spinStart > 20000)
+                {
+                    StopSpin();
+                    return;
+                }
+                _angle = (_angle + 18f) % 360f;
+                Invalidate();
+            };
+        }
+
+        public void StartSpin()
+        {
+            if (_spinTimer.Enabled) return;
+            _angle = 0;
+            _spinStart = Environment.TickCount;
+            _spinTimer.Start();
+            Invalidate();
+        }
+
+        public void StopSpin()
+        {
+            if (_spinTimer.Enabled)
+            {
+                _spinTimer.Stop();
+            }
+            if (_angle != 0)
+            {
+                _angle = 0;
+                Invalidate();
+            }
+        }
+
+        protected override void Dispose(
+            bool disposing)
+        {
+            if (disposing)
+            {
+                _spinTimer.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+
+        protected override void OnPaint(
+            PaintEventArgs pe)
+        {
+            var g = pe.Graphics;
+            g.SmoothingMode =
+                SmoothingMode.AntiAlias;
+            using (var brush = new SolidBrush(
+                _hover
+                    ? Color.FromArgb(24, 24, 24)
+                    : Color.Black))
+            {
+                g.FillEllipse(brush, -1, -1,
+                    Width + 2, Height + 2);
+            }
+            var fg = ForeColor;
+            float unit = Math.Min(Width, Height);
+            float r = unit * 0.235f;
+            g.TranslateTransform(
+                Width / 2f, Height / 2f);
+            g.RotateTransform(_angle);
+            using (var pen = new Pen(fg,
+                unit * 0.055f))
+            {
+                pen.StartCap =
+                    System.Drawing.Drawing2D
+                        .LineCap.Round;
+                pen.EndCap =
+                    System.Drawing.Drawing2D
+                        .LineCap.Round;
+                pen.LineJoin =
+                    System.Drawing.Drawing2D
+                        .LineJoin.Round;
+                // The arc: from the tail on
+                // the right (40°) clockwise
+                // through the bottom, the
+                // left and the top, ending
+                // where the head sits (300°).
+                g.DrawArc(pen, -r, -r,
+                    r * 2, r * 2, 40, 260);
+                // The head: an open chevron
+                // at the arc's end. Its lower
+                // wing runs back along the
+                // tangent THROUGH the arc's
+                // end point, so head and arc
+                // meet as one stroke; the
+                // upper wing splays back over
+                // the top.
+                double th = 300 * Math.PI / 180;
+                float px = (float)(r *
+                    Math.Cos(th));
+                float py = (float)(r *
+                    Math.Sin(th));
+                float tx = (float)(-Math.Sin(th));
+                float ty = (float)(Math.Cos(th));
+                var tip = new PointF(
+                    px + tx * r * 0.38f,
+                    py + ty * r * 0.38f);
+                var wBack = new PointF(
+                    px - tx * r * 0.32f,
+                    py - ty * r * 0.32f);
+                double topAng =
+                    Math.Atan2(ty, tx) +
+                    140 * Math.PI / 180;
+                var wTop = new PointF(
+                    tip.X + (float)(
+                        Math.Cos(topAng) *
+                        r * 0.60f),
+                    tip.Y + (float)(
+                        Math.Sin(topAng) *
+                        r * 0.60f));
+                g.DrawLines(pen,
+                    new[] { wTop, tip, wBack });
+            }
+            g.ResetTransform();
         }
     }
 }
