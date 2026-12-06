@@ -6,11 +6,18 @@ X（旧Twitter）をブラウザなしで軽く見るための、Windows向け�
 
 ## 特徴
 
-- 起動は単一の `twui.exe`。ログイン状態とCPT設定は `%LOCALAPPDATA%\twui` のプロファイルに保持される
-- CPTの設定ダイアログを内蔵（公式オプションページ風、119項目・日本語ラベル）
+- 起動は単一の `twui.exe`。ログイン状態と設定は `%LOCALAPPDATA%\twui` のプロファイルに保持される
+- CPTの設定を内蔵（公式オプションページ風、119項目・日本語ラベル）
   - 変更は即時反映（ライブ適用）。OKボタンなし
   - 公式形式JSONのインポート／エクスポート対応（変更した項目だけを書き出す公式準拠の形式）
   - グループの折りたたみ、検索、サブオプションの連動表示
+- メディアダウンロード
+  - ツイートのボタンから画像（原寸）と動画（取得できた中で最も高画質）を保存
+  - 進捗は画面右上に表示
+  - 保存先（固定フォルダー／毎回選ぶ）とファイル名の形式（ユーザー名＋ツイートID。IDは末尾6桁／全文／なしから選択）を変更できる
+- 環境設定ウィンドウ（一般／画面／ダウンロード／Control Panel for Twitter）
+  - ズーム倍率（50〜200%）、アプリ／データフォルダーを開く、プロファイルと設定のリセット
+- ウィンドウのサイズと位置を記憶する
 - 外部リンクは標準ブラウザで開く
 - ウィンドウはCPT設定の読み込みと適用が終わってから表示される
 
@@ -39,8 +46,8 @@ dotnet build installer\app\twui-setup.csproj -c Release
 
 ## リポジトリ構成
 
-- `native/` — 現在の実装（C#）。`assets/` のJS（bridge/clean/extra）と `settings-meta.json` が実行時に埋め込まれる
-- `installer/` — NSISスクリプト
+- `native/` — 現在の実装（C#）。`assets/` のJS（bridge/clean/extra/media-dl/media-sniff）と `settings-meta.json` が実行時に埋め込まれる
+- `installer/app/` — C#製インストーラー、`installer/twui.nsi` — 旧NSISスクリプト
 - `archive/python/` — 引退したPython版（pywebview + TUI）。参考用に残してあるだけで、もう保守しない
 - `cpt-settings.example.json` — 初期設定シードの形式サンプル。実ファイル `cpt-settings.json` は個人設定なのでリポジトリには含めない
 
