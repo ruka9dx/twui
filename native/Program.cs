@@ -123,6 +123,18 @@ namespace Twui
         // bounds memory itself is always on (no
         // setting; the user asked for it that way).
         public string WindowBounds = "";
+        // Suspend the WebView (freeing most of
+        // its memory) while the window is
+        // minimized; it resumes on restore.
+        public bool SuspendOnMinimize = true;
+        // Keep the main window above other
+        // windows (ながら見用).
+        public bool AlwaysOnTop = false;
+        // Main window opacity, 40–100.
+        public int OpacityPercent = 100;
+        // Open clicked images in twui's own
+        // viewer instead of X's.
+        public bool ImageViewer = true;
 
         private const string FileName =
             "app-settings.json";
@@ -445,6 +457,7 @@ namespace Twui
             _appSettings = AppSettings.Load(_stateDir);
             Loc.Current = _appSettings.Language;
             Theme.Set(_appSettings.AccentColor);
+            ApplyWindowSettings();
 
             Text = "twui";
             BackColor = Color.Black;
@@ -688,7 +701,7 @@ namespace Twui
             var titleIcon = new PictureBox
             {
                 Size = new Size(30, 30),
-                Location = new Point(12, 9),
+                Location = new Point(20, 9),
                 SizeMode =
                     PictureBoxSizeMode.Zoom,
             };
@@ -741,7 +754,7 @@ namespace Twui
                                         .Zoom,
                                 Location =
                                     new Point(
-                                        50, 11),
+                                        60, 11),
                                 Size =
                                     new Size(
                                         60, 26),
@@ -764,7 +777,7 @@ namespace Twui
                     Font = new Font(
                         "Yu Gothic UI", 14f,
                         FontStyle.Bold),
-                    Location = new Point(50, 0),
+                    Location = new Point(60, 0),
                     Size = new Size(
                         64, TitleBarHeight),
                     TextAlign =
@@ -811,6 +824,7 @@ namespace Twui
                 LayoutWeb();
                 CenterLoading();
                 LayoutDlPanel();
+                UpdateSuspendState();
             };
             Load += OnLoad;
         }
@@ -825,11 +839,11 @@ namespace Twui
             // sit right of the wordmark,
             // vertically centered in the bar.
             _reloadBtn.Location = new Point(
-                122,
+                134,
                 (TitleBarHeight -
                     _reloadBtn.Height) / 2);
             _settingsBtn.Location = new Point(
-                164,
+                178,
                 (TitleBarHeight -
                     _settingsBtn.Height) / 2);
             int w = ClientSize.Width;
@@ -2370,6 +2384,85 @@ namespace Twui
         }
 
         // --------------------------------------------------
+        // window behavior (always-on-top, opacity,
+        // the image viewer toggle) and the
+        // minimize-to-suspend memory saver
+        // --------------------------------------------------
+        // Applies the saved window-behavior
+        // settings to the live window. Called at
+        // startup and whenever the preferences
+        // change them.
+        private void ApplyWindowSettings()
+        {
+            if (_appSettings == null) return;
+            try
+            {
+                TopMost = _appSettings.AlwaysOnTop;
+                int pct = _appSettings.OpacityPercent;
+                if (pct < 40) pct = 40;
+                if (pct > 100) pct = 100;
+                Opacity = pct / 100.0;
+            }
+            catch { /* window not ready */ }
+            try
+            {
+                if (_web != null &&
+                    _web.CoreWebView2 != null)
+                {
+                    _ = _web.ExecuteScriptAsync(
+                        "window.__twuiSetViewerEnabled " +
+                        "&& window." +
+                        "__twuiSetViewerEnabled(" +
+                        (_appSettings.ImageViewer
+                            ? "true" : "false") +
+                        ")");
+                }
+            }
+            catch { /* page not ready */ }
+        }
+
+        // Suspend the WebView while the window
+        // is minimized (when the setting allows)
+        // and resume it when the window comes
+        // back. Suspending stops the renderer
+        // and frees most of the page's memory;
+        // X reconnects on its own after a
+        // resume, the same as after a hidden tab
+        // becomes visible again.
+        private async void UpdateSuspendState()
+        {
+            try
+            {
+                var core = _web != null
+                    ? _web.CoreWebView2 : null;
+                if (core == null) return;
+                if (WindowState ==
+                        FormWindowState.Minimized &&
+                    _appSettings != null &&
+                    _appSettings.SuspendOnMinimize &&
+                    !core.IsSuspended)
+                {
+                    bool ok =
+                        await core.TrySuspendAsync();
+                    Log("native: suspend " +
+                        (ok ? "ok" : "refused"));
+                }
+                else if (WindowState !=
+                        FormWindowState.Minimized &&
+                    core.IsSuspended)
+                {
+                    core.Resume();
+                    Log("native: resumed");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("native: suspend failed: " +
+                    ex.Message);
+            }
+        }
+
+        // --------------------------------------------------
         // updates (GitHub Releases of ruka9dx/twui;
         // releases are tagged vbeta-N and carry the
         // twui-setup-vbeta-N.exe installer as an asset)
@@ -2871,7 +2964,8 @@ namespace Twui
                                     _preferencesForm
                                         .ApplyAccent();
                                 }
-                            });
+                            },
+                            () => ApplyWindowSettings());
                     // When the overlay style hides
                     // the window, its dim backdrop
                     // goes away with it.
@@ -3350,6 +3444,19 @@ namespace Twui
             sb.Append("  try {\n");
             sb.Append(mediaDl);
             sb.Append("\n  } catch (e) { rep('mediadl-error', e); }\n");
+            // The image viewer, with its saved
+            // on/off state baked in (the
+            // preferences can flip it live via
+            // __twuiSetViewerEnabled).
+            string viewer = ReadAsset("viewer.js");
+            sb.Append("  window.__twuiViewerEnabled = ");
+            sb.Append(_appSettings != null &&
+                    _appSettings.ImageViewer
+                ? "true" : "false");
+            sb.Append(";\n");
+            sb.Append("  try {\n");
+            sb.Append(viewer);
+            sb.Append("\n  } catch (e) { rep('viewer-error', e); }\n");
             // Ctrl+, opens the host's settings dialog.
             sb.Append("  window.addEventListener('keydown',\n");
             sb.Append("    function (e) {\n");

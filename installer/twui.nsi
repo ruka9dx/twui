@@ -6,7 +6,7 @@
 
 Unicode true
 
-!define VERSION "vbeta-34"
+!define VERSION "vbeta-35"
 !define APPNAME "twui"
 
 Name "${APPNAME} ${VERSION}"

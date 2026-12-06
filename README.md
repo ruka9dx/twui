@@ -41,7 +41,8 @@ A personal project, shared as-is. [Control Panel for Twitter](https://github.com
 
 This project uses a **custom versioning system**: versions are named `vbeta-N`, where N is simply the number of updates so far.
 
-- **vbeta-34** – Title bar polish: the reload and settings buttons light up white on hover, and the reload arrow is now drawn (perfectly centered) and spins while the page reloads.
+- **vbeta-35** – Three additions: the WebView suspends while the window is minimized to save memory (and resumes on restore), always-on-top and opacity options for parking the timeline at the edge of the screen, and a built-in image viewer with smooth wheel zoom and drag panning.
+- **vbeta-34** – Title bar polish: the reload and settings buttons blend into the bar and only show a subtle background on hover, and the reload arrow is now drawn (perfectly centered) and spins while the page reloads.
 - **vbeta-33** – Custom title bar: the window is borderless now, with a slim black bar of its own (drag to move, double-click to maximize, window buttons on the right), Discord-style.
 - **vbeta-32** – Fix for badge count numbers turning the same color as the badge itself under the accent recolor (a stylesheet selector bug).
 - **vbeta-31** – UI languages (Japanese / English / Korean), accent color for the app and X itself, installer language selection.
@@ -98,7 +99,8 @@ twuiはWebView2でx.comを表示し、Control Panel for Twitterを注入する�
 
 このプロジェクトは独自のバージョン表記を使っている： `vbeta-N` の N は更新した回数そのもの。
 
-- **vbeta-34** – タイトルバーの仕上げ：再読み込み・設定ボタンがホバーで白く光るようになり、再読み込みの矢印は自前描画（中心がぴったり合う）になって、読み込み中は回転する。
+- **vbeta-35** – 3つの追加：最小化中はWebViewを休止してメモリを節約（復帰時に自動再開）、画面の端に置くための「常に最前面」と不透明度の調整、ホイールで滑らかに拡大・ドラッグ移動できる専用画像ビューア。
+- **vbeta-34** – タイトルバーの仕上げ：再読み込み・設定ボタンはバーに同化し、ホバー時だけ薄く背景が出る。再読み込みの矢印は自前描画（中心がぴったり合う）になって、読み込み中は回転する。
 - **vbeta-33** – カスタムタイトルバー：ウィンドウを枠なしにし、細い黒バー（ドラッグで移動、ダブルクリックで最大化、右端にウィンドウボタン）を付けた（Discord式）。
 - **vbeta-32** – バッジの数字がバッジ自体と同色になって見えなくなる問題の修正（アクセントカラーのスタイルシートのセレクタが原因だった）。
 - **vbeta-31** – UIの言語設定（日本語 / English / 한국어）、アプリとX本体へのアクセントカラー、インストーラーの言語選択。

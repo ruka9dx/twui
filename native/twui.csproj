@@ -13,8 +13,8 @@
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
     <AssemblyTitle>twui</AssemblyTitle>
     <AssemblyProduct>twui</AssemblyProduct>
-    <AssemblyVersion>0.9.34.0</AssemblyVersion>
-    <FileVersion>0.9.34.0</FileVersion>
+    <AssemblyVersion>0.9.35.0</AssemblyVersion>
+    <FileVersion>0.9.35.0</FileVersion>
   </PropertyGroup>
 
   <ItemGroup>
@@ -36,6 +36,7 @@
     <EmbeddedResource Include="assets\clean.js" LogicalName="clean.js" />
     <EmbeddedResource Include="assets\extra.js" LogicalName="extra.js" />
     <EmbeddedResource Include="assets\media-dl.js" LogicalName="media-dl.js" />
+    <EmbeddedResource Include="assets\viewer.js" LogicalName="viewer.js" />
     <EmbeddedResource Include="assets\media-sniff.js" LogicalName="media-sniff.js" />
     <EmbeddedResource Include="assets\accent.js" LogicalName="accent.js" />
     <EmbeddedResource Include="..\twui-icon.png" LogicalName="twui-icon.png" />

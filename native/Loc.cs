@@ -334,6 +334,28 @@ namespace Twui
                 "close all of them and start " +
                 "again.\n\n" },
             { "閉じる", "Close" },
+            { "画像ビューア", "Image viewer" },
+            { "画像ビューアを使う",
+                "Use the image viewer" },
+            { "画像をクリックしたときに" +
+                "専用ビューアで開きます。",
+                "Clicking an image opens it " +
+                "in the built-in viewer." },
+            { "ウィンドウ", "Window" },
+            { "常に最前面に表示",
+                "Always on top" },
+            { "不透明度", "Opacity" },
+            { "メモリ", "Memory" },
+            { "最小化したときに" +
+                "WebViewを休止する",
+                "Suspend the WebView " +
+                "when minimized" },
+            { "メモリ使用量を抑えます。" +
+                "再表示すると自動で" +
+                "再開します。",
+                "Reduces memory use. It " +
+                "resumes automatically when " +
+                "the window is shown again." },
         };
 
         private static readonly
@@ -510,6 +532,28 @@ namespace Twui
                 "실행 중이면 모두 닫고 다시 " +
                 "시작하세요.\n\n" },
             { "閉じる", "닫기" },
+            { "画像ビューア", "이미지 뷰어" },
+            { "画像ビューアを使う",
+                "이미지 뷰어 사용" },
+            { "画像をクリックしたときに" +
+                "専用ビューアで開きます。",
+                "이미지를 클릭하면 전용 " +
+                "뷰어로 엽니다." },
+            { "ウィンドウ", "창" },
+            { "常に最前面に表示",
+                "항상 위에 표시" },
+            { "不透明度", "불투명도" },
+            { "メモリ", "메모리" },
+            { "最小化したときに" +
+                "WebViewを休止する",
+                "최소화할 때 WebView " +
+                "일시 중단" },
+            { "メモリ使用量を抑えます。" +
+                "再表示すると自動で" +
+                "再開します。",
+                "메모리 사용량을 줄입니다. " +
+                "다시 표시하면 자동으로 " +
+                "재개됩니다." },
         };
     }
 }

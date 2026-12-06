@@ -58,6 +58,75 @@ namespace Twui
             IntPtr hwnd, int msg, IntPtr wParam,
             IntPtr lParam);
 
+        // For the scale form (see
+        // TryStartScaleAnimation): a layered
+        // window whose content is presented
+        // with UpdateLayeredWindow.
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetDC(
+            IntPtr hwnd);
+
+        [DllImport("user32.dll")]
+        private static extern int ReleaseDC(
+            IntPtr hwnd, IntPtr dc);
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr
+            CreateCompatibleDC(IntPtr dc);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteDC(
+            IntPtr dc);
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr SelectObject(
+            IntPtr dc, IntPtr obj);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteObject(
+            IntPtr obj);
+
+        [System.Runtime.InteropServices
+            .StructLayout(System.Runtime
+            .InteropServices.LayoutKind
+            .Sequential)]
+        private struct UPoint
+        {
+            public int x;
+            public int y;
+        }
+
+        [System.Runtime.InteropServices
+            .StructLayout(System.Runtime
+            .InteropServices.LayoutKind
+            .Sequential)]
+        private struct USize
+        {
+            public int cx;
+            public int cy;
+        }
+
+        [System.Runtime.InteropServices
+            .StructLayout(System.Runtime
+            .InteropServices.LayoutKind
+            .Sequential, Pack = 1)]
+        private struct BlendFunc
+        {
+            public byte BlendOp;
+            public byte BlendFlags;
+            public byte SourceConstantAlpha;
+            public byte AlphaFormat;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool
+            UpdateLayeredWindow(
+                IntPtr hwnd, IntPtr dcDst,
+                ref UPoint ptDst, ref USize size,
+                IntPtr dcSrc, ref UPoint ptSrc,
+                int crKey, ref BlendFunc blend,
+                int flags);
+
         // Overlay presentation state (see
         // SetOverlayStyle): borderless, rounded,
         // with its own close glyph; Esc dismisses.
@@ -75,12 +144,23 @@ namespace Twui
         private int _cornerRadius = 18;
         // Open animation for the overlay style:
         // the window grows from 94% to full size
-        // around its center.
+        // around its center. The growth is a
+        // bitmap of the finished window being
+        // stretched by a throwaway form, so the
+        // whole window scales as one picture —
+        // animating the real window's Bounds
+        // instead reflowed the layout every
+        // frame, which read as the display area
+        // expanding rather than the window
+        // itself growing.
         private System.Windows.Forms.Timer
             _animTimer;
         private Rectangle _animStart;
         private Rectangle _animFinal;
         private int _animT0;
+        private Form _scaleForm;
+        private
+            System.Drawing.Bitmap _scaleBmp;
 
         private readonly SettingsForm _cpt;
         private readonly AboutForm _about;
@@ -103,6 +183,11 @@ namespace Twui
         // so the host can apply it to the live
         // chrome.
         private readonly Action _accentChanged;
+        // Told when a window-behavior setting
+        // changes (always-on-top, opacity, the
+        // image viewer toggle), so the host
+        // can apply it to the live window.
+        private readonly Action _windowChanged;
         private System.Collections.Generic
             .List<System.Collections.Generic
             .KeyValuePair<string, Label>>
@@ -141,7 +226,8 @@ namespace Twui
             Func<List<Dictionary<string, object>>,
                 Task> importCookies,
             Action languageChanged,
-            Action accentChanged)
+            Action accentChanged,
+            Action windowChanged)
         {
             _cpt = cpt;
             _about = about;
@@ -149,6 +235,7 @@ namespace Twui
             _importCookies = importCookies;
             _languageChanged = languageChanged;
             _accentChanged = accentChanged;
+            _windowChanged = windowChanged;
             Text = Loc.T("環境設定");
             // The gear mark, same as the CPT settings
             // form uses for its own window icon.
@@ -402,6 +489,7 @@ namespace Twui
                     {
                         _animTimer.Stop();
                     }
+                    CloseScaleForm();
                     SetComposited(false);
                 }
             };
@@ -744,9 +832,20 @@ namespace Twui
                     (1 - s) / 2),
                 (int)(_animFinal.Width * s),
                 (int)(_animFinal.Height * s));
-            Bounds = _animStart;
-            Show(owner);
-            Activate();
+            if (!TryStartScaleAnimation(owner))
+            {
+                // Fallback: grow the real
+                // window's bounds (the layout
+                // reflows as it grows).
+                Bounds = _animStart;
+                Show(owner);
+                Activate();
+                StartAnimTimer();
+            }
+        }
+
+        private void StartAnimTimer()
+        {
             if (_animTimer == null)
             {
                 _animTimer =
@@ -760,6 +859,185 @@ namespace Twui
             _animTimer.Start();
         }
 
+        // Renders this window at its final size
+        // into a bitmap and animates a layered
+        // throwaway window presenting that
+        // bitmap, scaled, from the start bounds
+        // to the final ones; the real window is
+        // only shown when the animation lands.
+        // The layered presentation is the
+        // point: resizing a normal window every
+        // frame (with its region re-cut on each
+        // resize) made the whole thing tremble,
+        // while UpdateLayeredWindow moves and
+        // scales the picture in one atomic
+        // present per frame. False when the
+        // capture fails, so the caller can fall
+        // back.
+        private bool TryStartScaleAnimation(
+            Form owner)
+        {
+            try
+            {
+                Bounds = _animFinal;
+                CreateControl();
+                PerformLayout();
+                var raw = new System.Drawing
+                    .Bitmap(Width, Height,
+                        System.Drawing.Imaging
+                        .PixelFormat
+                        .Format32bppArgb);
+                DrawToBitmap(raw,
+                    new Rectangle(0, 0,
+                        Width, Height));
+                // Cut the corners to
+                // transparency, matching the
+                // real window's rounded region.
+                var bmp = new System.Drawing
+                    .Bitmap(Width, Height,
+                        System.Drawing.Imaging
+                        .PixelFormat
+                        .Format32bppArgb);
+                using (var g = Graphics
+                    .FromImage(bmp))
+                using (var path = RoundPath(
+                    new Rectangle(0, 0,
+                        Width, Height),
+                    _cornerRadius))
+                {
+                    g.Clear(Color.Transparent);
+                    g.SetClip(path);
+                    g.DrawImage(raw, 0, 0);
+                }
+                raw.Dispose();
+                _scaleBmp = bmp;
+                var f = new Form
+                {
+                    FormBorderStyle =
+                        FormBorderStyle.None,
+                    ShowInTaskbar = false,
+                    StartPosition =
+                        FormStartPosition.Manual,
+                    Bounds = _animStart,
+                };
+                f.CreateControl();
+                const int GWL_EXSTYLE = -20;
+                const int WS_EX_LAYERED =
+                    0x00080000;
+                int ex = GetWindowLong(
+                    f.Handle, GWL_EXSTYLE);
+                SetWindowLong(f.Handle,
+                    GWL_EXSTYLE,
+                    ex | WS_EX_LAYERED);
+                _scaleForm = f;
+                // Present the first frame before
+                // showing, so the layered window
+                // never appears empty.
+                RenderScaleFrame(_animStart);
+                f.Show(owner);
+                StartAnimTimer();
+                return true;
+            }
+            catch
+            {
+                CloseScaleForm();
+                return false;
+            }
+        }
+
+        // Presents the captured bitmap, scaled
+        // to the given bounds, through the
+        // scale form's layered window.
+        private void RenderScaleFrame(
+            Rectangle r)
+        {
+            if (_scaleForm == null ||
+                _scaleBmp == null ||
+                r.Width <= 0 || r.Height <= 0)
+            {
+                return;
+            }
+            using (var frame = new System
+                .Drawing.Bitmap(r.Width,
+                    r.Height,
+                    System.Drawing.Imaging
+                    .PixelFormat
+                    .Format32bppArgb))
+            {
+                using (var g = Graphics
+                    .FromImage(frame))
+                {
+                    g.InterpolationMode =
+                        System.Drawing.Drawing2D
+                        .InterpolationMode
+                        .HighQualityBicubic;
+                    g.DrawImage(_scaleBmp,
+                        0, 0, r.Width, r.Height);
+                }
+                IntPtr screenDc =
+                    GetDC(IntPtr.Zero);
+                IntPtr memDc =
+                    CreateCompatibleDC(screenDc);
+                IntPtr hBmp = frame.GetHbitmap(
+                    Color.FromArgb(0));
+                IntPtr old = SelectObject(
+                    memDc, hBmp);
+                try
+                {
+                    var size = new USize
+                    {
+                        cx = r.Width,
+                        cy = r.Height,
+                    };
+                    var pos = new UPoint
+                    {
+                        x = r.Left,
+                        y = r.Top,
+                    };
+                    var src = new UPoint
+                    {
+                        x = 0,
+                        y = 0,
+                    };
+                    var blend = new BlendFunc
+                    {
+                        BlendOp = 0,
+                        BlendFlags = 0,
+                        SourceConstantAlpha = 255,
+                        AlphaFormat = 1,
+                    };
+                    UpdateLayeredWindow(
+                        _scaleForm.Handle,
+                        screenDc, ref pos,
+                        ref size, memDc, ref src,
+                        0, ref blend, 2);
+                }
+                finally
+                {
+                    SelectObject(memDc, old);
+                    DeleteObject(hBmp);
+                    DeleteDC(memDc);
+                    ReleaseDC(IntPtr.Zero,
+                        screenDc);
+                }
+            }
+        }
+
+        private void CloseScaleForm()
+        {
+            if (_scaleForm != null)
+            {
+                try { _scaleForm.Close(); }
+                catch { /* already gone */ }
+                _scaleForm = null;
+            }
+            if (_scaleBmp != null)
+            {
+                _scaleBmp.Dispose();
+                _scaleBmp = null;
+            }
+        }
+
         private void AnimTick(object sender,
             EventArgs e)
         {
@@ -767,7 +1045,7 @@ namespace Twui
                 (Environment.TickCount - _animT0) /
                     160.0);
             double ease = 1 - Math.Pow(1 - t, 3);
-            Bounds = new Rectangle(
+            var bounds = new Rectangle(
                 Lerp(_animStart.Left,
                     _animFinal.Left, ease),
                 Lerp(_animStart.Top,
@@ -776,6 +1054,50 @@ namespace Twui
                     _animFinal.Width, ease),
                 Lerp(_animStart.Height,
                     _animFinal.Height, ease));
+            if (_scaleForm != null)
+            {
+                RenderScaleFrame(bounds);
+                if (t >= 1.0)
+                {
+                    _animTimer.Stop();
+                    // Land: show the real window
+                    // FIRST and only retire the
+                    // picture once the real one
+                    // has painted — closing the
+                    // picture first left a beat
+                    // where neither was on
+                    // screen and the window
+                    // flashed transparent.
+                    var owner = _scaleForm.Owner;
+                    Bounds = _animFinal;
+                    System.Windows.Forms
+                        .PaintEventHandler land =
+                        null;
+                    land = (s2, e2) =>
+                    {
+                        Paint -= land;
+                        CloseScaleForm();
+                    };
+                    Paint += land;
+                    Show(owner);
+                    Activate();
+                    // Fallback in case a paint
+                    // never arrives.
+                    var fallback =
+                        new System.Windows.Forms
+                        .Timer { Interval = 250 };
+                    fallback.Tick += (s2, e2) =>
+                    {
+                        fallback.Stop();
+                        fallback.Dispose();
+                        Paint -= land;
+                        CloseScaleForm();
+                    };
+                    fallback.Start();
+                }
+                return;
+            }
+            Bounds = bounds;
             if (t >= 1.0)
             {
                 _animTimer.Stop();
@@ -1846,6 +2168,190 @@ namespace Twui
                 }
             };
             page.Controls.Add(customBtn);
+
+            // Image viewer: intercept image
+            // clicks in the page and open them
+            // in twui's own viewer (smooth
+            // wheel zoom, drag to pan).
+            var viewerHeading = new Label
+            {
+                Text = Loc.T("画像ビューア"),
+                Font = new Font(Font,
+                    FontStyle.Bold),
+                ForeColor = Color.White,
+                AutoSize = true,
+                Location = new Point(20, 262),
+                BackColor = Color.Transparent,
+            };
+            page.Controls.Add(viewerHeading);
+            var viewerBox = new AccentCheckBox
+            {
+                Text = Loc.T("画像ビューアを使う"),
+                ForeColor = Color.White,
+                BackColor = Color.Transparent,
+                AutoSize = true,
+                Location = new Point(20, 290),
+                Checked = settings.ImageViewer,
+            };
+            viewerBox.CheckedChanged += (s, e) =>
+            {
+                settings.ImageViewer =
+                    viewerBox.Checked;
+                if (saveSettings != null)
+                {
+                    saveSettings();
+                }
+                if (_windowChanged != null)
+                {
+                    _windowChanged();
+                }
+            };
+            page.Controls.Add(viewerBox);
+            var viewerNote = new Label
+            {
+                Text = Loc.T(
+                    "画像をクリックしたときに" +
+                    "専用ビューアで開きます。"),
+                ForeColor = Muted,
+                AutoSize = true,
+                Location = new Point(20, 318),
+                BackColor = Color.Transparent,
+            };
+            page.Controls.Add(viewerNote);
+
+            // Window behavior: always-on-top
+            // and opacity, for parking the
+            // timeline at the edge of the
+            // screen while doing other work.
+            var windowHeading = new Label
+            {
+                Text = Loc.T("ウィンドウ"),
+                Font = new Font(Font,
+                    FontStyle.Bold),
+                ForeColor = Color.White,
+                AutoSize = true,
+                Location = new Point(20, 352),
+                BackColor = Color.Transparent,
+            };
+            page.Controls.Add(windowHeading);
+            var topBox = new AccentCheckBox
+            {
+                Text = Loc.T("常に最前面に表示"),
+                ForeColor = Color.White,
+                BackColor = Color.Transparent,
+                AutoSize = true,
+                Location = new Point(20, 380),
+                Checked = settings.AlwaysOnTop,
+            };
+            topBox.CheckedChanged += (s, e) =>
+            {
+                settings.AlwaysOnTop =
+                    topBox.Checked;
+                if (saveSettings != null)
+                {
+                    saveSettings();
+                }
+                if (_windowChanged != null)
+                {
+                    _windowChanged();
+                }
+            };
+            page.Controls.Add(topBox);
+            var opacityCap = new Label
+            {
+                Text = Loc.T("不透明度"),
+                ForeColor = Color.White,
+                AutoSize = true,
+                Location = new Point(20, 412),
+                BackColor = Color.Transparent,
+            };
+            page.Controls.Add(opacityCap);
+            var opacityBar = new TrackBar
+            {
+                Minimum = 40,
+                Maximum = 100,
+                TickFrequency = 10,
+                TickStyle = TickStyle.None,
+                Value = Math.Max(40, Math.Min(100,
+                    settings.OpacityPercent)),
+                Location = new Point(16, 434),
+                Size = new Size(240, 28),
+                BackColor = Bg,
+            };
+            var opacityVal = new Label
+            {
+                Text = opacityBar.Value + "%",
+                ForeColor = Color.White,
+                AutoSize = true,
+                Location = new Point(264, 438),
+                BackColor = Color.Transparent,
+            };
+            opacityBar.ValueChanged += (s, e) =>
+            {
+                settings.OpacityPercent =
+                    opacityBar.Value;
+                opacityVal.Text =
+                    opacityBar.Value + "%";
+                if (saveSettings != null)
+                {
+                    saveSettings();
+                }
+                if (_windowChanged != null)
+                {
+                    _windowChanged();
+                }
+            };
+            page.Controls.Add(opacityBar);
+            page.Controls.Add(opacityVal);
+
+            // Memory: suspend the WebView
+            // while minimized.
+            var memoryHeading = new Label
+            {
+                Text = Loc.T("メモリ"),
+                Font = new Font(Font,
+                    FontStyle.Bold),
+                ForeColor = Color.White,
+                AutoSize = true,
+                Location = new Point(20, 478),
+                BackColor = Color.Transparent,
+            };
+            page.Controls.Add(memoryHeading);
+            var suspendBox = new AccentCheckBox
+            {
+                Text = Loc.T(
+                    "最小化したときに" +
+                    "WebViewを休止する"),
+                ForeColor = Color.White,
+                BackColor = Color.Transparent,
+                AutoSize = true,
+                Location = new Point(20, 506),
+                Checked =
+                    settings.SuspendOnMinimize,
+            };
+            suspendBox.CheckedChanged += (s, e) =>
+            {
+                settings.SuspendOnMinimize =
+                    suspendBox.Checked;
+                if (saveSettings != null)
+                {
+                    saveSettings();
+                }
+            };
+            page.Controls.Add(suspendBox);
+            var suspendNote = new Label
+            {
+                Text = Loc.T(
+                    "メモリ使用量を抑えます。" +
+                    "再表示すると自動で" +
+                    "再開します。"),
+                ForeColor = Muted,
+                AutoSize = true,
+                Location = new Point(20, 534),
+                BackColor = Color.Transparent,
+            };
+            page.Controls.Add(suspendNote);
+
             ApplyAccent();
             return page;
         }
