@@ -50,8 +50,6 @@ This project uses a **custom versioning system**: versions are named `vbeta-N`, 
 - **vbeta-30** – Preferences as a modal overlay, all-settings backup and restore.
 - **vbeta-29** – Media downloads from tweets.
 
-Note: `v1.0` is intentionally not used yet — the beta counter keeps incrementing until the app feels finished.
-
 ---
 
 <details>
@@ -108,7 +106,5 @@ twuiはWebView2でx.comを表示し、Control Panel for Twitterを注入する�
 - **vbeta-31** – UIの言語設定（日本語 / English / 한국어）、アプリとX本体へのアクセントカラー、インストーラーの言語選択。
 - **vbeta-30** – 環境設定のモーダル表示、全設定のバックアップと復元。
 - **vbeta-29** – ツイートからのメディアダウンロード。
-
-注記： `v1.0` はまだ付けない方針で、アプリが完成形に近づくまでbetaのカウンタを回していく。
 
 </details>
