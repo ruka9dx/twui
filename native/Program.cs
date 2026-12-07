@@ -337,6 +337,18 @@ namespace Twui
 
         [System.Runtime.InteropServices
             .DllImport("user32.dll")]
+        private static extern bool
+            IsZoomed(IntPtr hwnd);
+
+        [System.Runtime.InteropServices
+            .DllImport("user32.dll")]
+        private static extern bool
+            SetWindowPos(IntPtr hwnd,
+                IntPtr insertAfter, int x, int y,
+                int cx, int cy, uint flags);
+
+        [System.Runtime.InteropServices
+            .DllImport("user32.dll")]
         private static extern bool ReleaseCapture();
 
         [System.Runtime.InteropServices
@@ -354,6 +366,16 @@ namespace Twui
         private const int TitleBarHeight = 48;
 
         private Panel _titleBar;
+        // Page-requested fullscreen (the
+        // video viewer's fullscreen button,
+        // X's own player): WebView2 only
+        // reports it — the host window has
+        // to do the actual fullscreening.
+        private bool _pageFullscreen;
+        private bool _maximizedFrameNudged;
+        private bool _fsDlWasVisible;
+        private Rectangle _fsPrevBounds;
+        private FormWindowState _fsPrevState;
         private CaptionButton _captionMin;
         private CaptionButton _captionMax;
         private CaptionButton _captionClose;
@@ -824,6 +846,7 @@ namespace Twui
                 LayoutWeb();
                 CenterLoading();
                 LayoutDlPanel();
+                EnsureMaximizedFrame();
                 UpdateSuspendState();
             };
             Load += OnLoad;
@@ -918,6 +941,40 @@ namespace Twui
             }
         }
 
+        // Once the window has settled into
+        // the maximized state, force one
+        // non-client recalculation. The client
+        // rect is decided during the maximize
+        // transition, when the frame inset in
+        // WM_NCCALCSIZE can still be missed;
+        // SWP_FRAMECHANGED makes Windows ask
+        // again now that IsZoomed is stable,
+        // so the page ends up exactly on the
+        // visible area. Guarded so the resize
+        // caused by the recalculation itself
+        // does not retrigger it.
+        private void EnsureMaximizedFrame()
+        {
+            if (WindowState !=
+                FormWindowState.Maximized)
+            {
+                _maximizedFrameNudged = false;
+                return;
+            }
+            if (_maximizedFrameNudged) return;
+            _maximizedFrameNudged = true;
+            try
+            {
+                SetWindowPos(Handle, IntPtr.Zero,
+                    0, 0, 0, 0,
+                    0x0001 |  // SWP_NOSIZE
+                    0x0002 |  // SWP_NOMOVE
+                    0x0004 |  // SWP_NOZORDER
+                    0x0020);  // SWP_FRAMECHANGED
+            }
+            catch { /* cosmetic */ }
+        }
+
         protected override void WndProc(
             ref Message m)
         {
@@ -933,12 +990,21 @@ namespace Twui
                 // inset by that much so the page
                 // lands exactly on the visible
                 // area instead of being clipped.
+                // The maximized test uses
+                // IsZoomed, not the WindowState
+                // property: during the maximize
+                // transition itself the property
+                // still reports the old state, so
+                // the inset was skipped exactly
+                // when the client rect was being
+                // decided, and the page stayed
+                // clipped by the frame thickness
+                // (most visible as the page
+                // scrollbar hanging half off the
+                // right edge of the screen).
                 try
                 {
-                    if (m.WParam != IntPtr.Zero &&
-                        WindowState ==
-                            FormWindowState
-                                .Maximized)
+                    if (IsZoomed(Handle))
                     {
                         int frame =
                             GetSystemMetrics(32) +
@@ -983,12 +1049,99 @@ namespace Twui
             // page. (Resizing is the system's:
             // the frame styles are intact, so
             // the page can run to the edges.)
+            // In page fullscreen the WebView
+            // takes the whole window.
+            if (_pageFullscreen)
+            {
+                _web.SetBounds(
+                    0, 0,
+                    Math.Max(0, ClientSize.Width),
+                    Math.Max(0,
+                        ClientSize.Height));
+                return;
+            }
             _web.SetBounds(
                 0, TitleBarHeight,
                 Math.Max(0, ClientSize.Width),
                 Math.Max(0,
                     ClientSize.Height -
                         TitleBarHeight));
+        }
+
+        // The page asked for (or left)
+        // fullscreen. WebView2 does not size
+        // the host window itself: without
+        // this, the fullscreen element just
+        // gets a black surround inside the
+        // unchanged window. Enter: hide the
+        // title bar (and the download panel),
+        // stretch the window over the screen.
+        // Exit: put everything back.
+        private void OnFullScreenElementChanged(
+            object sender, object e)
+        {
+            try
+            {
+                bool fs = _web.CoreWebView2 != null &&
+                    _web.CoreWebView2
+                        .ContainsFullScreenElement;
+                if (fs == _pageFullscreen) return;
+                _pageFullscreen = fs;
+                if (fs)
+                {
+                    _fsPrevState = WindowState;
+                    _fsPrevBounds =
+                        WindowState ==
+                            FormWindowState.Normal
+                            ? Bounds
+                            : RestoreBounds;
+                    _fsDlWasVisible =
+                        _dlPanel != null &&
+                        _dlPanel.Visible;
+                    if (_dlPanel != null)
+                    {
+                        _dlPanel.Visible = false;
+                    }
+                    _titleBar.Visible = false;
+                    TopMost = true;
+                    WindowState =
+                        FormWindowState.Normal;
+                    Bounds = Screen
+                        .FromControl(this).Bounds;
+                }
+                else
+                {
+                    _titleBar.Visible = true;
+                    TopMost =
+                        _appSettings.AlwaysOnTop;
+                    if (_fsDlWasVisible &&
+                        _dlPanel != null)
+                    {
+                        _dlPanel.Visible = true;
+                    }
+                    if (_fsPrevState ==
+                        FormWindowState.Maximized)
+                    {
+                        WindowState =
+                            FormWindowState
+                                .Maximized;
+                    }
+                    else
+                    {
+                        WindowState =
+                            FormWindowState.Normal;
+                        Bounds = _fsPrevBounds;
+                    }
+                }
+                LayoutTitleBar();
+                LayoutWeb();
+            }
+            catch (Exception ex)
+            {
+                Log("native: fullscreen " +
+                    "change failed: " +
+                    ex.Message);
+            }
         }
 
         private void CenterLoading()
@@ -2370,6 +2523,8 @@ namespace Twui
             core.NewWindowRequested += OnNewWindow;
             core.ContextMenuRequested +=
                 OnContextMenuRequested;
+            core.ContainsFullScreenElementChanged +=
+                OnFullScreenElementChanged;
             core.NavigationStarting += OnNavStarting;
             core.WebMessageReceived += (s, a) =>
             {

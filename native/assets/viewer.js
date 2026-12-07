@@ -28,7 +28,8 @@
     'user-select:none;-webkit-user-select:none;}' +
     '.twui-viewer img{position:absolute;' +
     'left:0;top:0;transform-origin:0 0;' +
-    'pointer-events:none;}' +
+    'pointer-events:none;' +
+    'will-change:transform;}' +
     '.twui-viewer.dragging{cursor:grabbing;}' +
     '.twui-viewer.zoomed{cursor:grab;}' +
     '.twui-viewer-btn{position:absolute;' +
@@ -160,28 +161,64 @@
   var fitScale = 1;
   var rafId = 0;
   var interacted = false;
+  var sliding = false;
+  var popped = false;
+  // The open animation is time-based, not
+  // frame-based: the open scale eases from
+  // 0.94 to 1 over 280ms with an ease-out
+  // cubic — the same feel as the settings
+  // window's open animation. (The earlier
+  // version folded the grow into the
+  // per-frame lerp, which stuttered on
+  // large images.)
+  var openAnim = null;
+  var openScale = 1;
 
   function applyTransform() {
-    imgEl.style.transform =
-      'translate(' + x + 'px,' + y + 'px) ' +
-      'scale(' + s + ')';
+    if (openScale === 1) {
+      imgEl.style.transform =
+        'translate(' + x + 'px,' + y + 'px) ' +
+        'scale(' + s + ')';
+    } else {
+      var cx = window.innerWidth / 2;
+      var cy = window.innerHeight / 2;
+      imgEl.style.transform =
+        'translate(' +
+        (cx + (x - cx) * openScale) + 'px,' +
+        (cy + (y - cy) * openScale) + 'px) ' +
+        'scale(' + (s * openScale) + ')';
+    }
     overlay.classList.toggle('zoomed',
       s > fitScale * 1.02);
   }
 
   function animate() {
     rafId = 0;
+    if (openAnim) {
+      var p = (performance.now() -
+        openAnim.start) / openAnim.dur;
+      if (p >= 1) {
+        openScale = 1;
+        openAnim = null;
+      } else {
+        var e = 1 - Math.pow(1 - p, 3);
+        openScale = 0.94 + 0.06 * e;
+      }
+    }
     var dx = tx - x, dy = ty - y, ds = ts - s;
-    if (Math.abs(dx) < 0.1 &&
-        Math.abs(dy) < 0.1 &&
-        Math.abs(ds) < 0.0005) {
+    var settled = Math.abs(dx) < 0.1 &&
+      Math.abs(dy) < 0.1 &&
+      Math.abs(ds) < 0.0005;
+    if (settled && !openAnim) {
       x = tx; y = ty; s = ts;
       applyTransform();
       return;
     }
-    x += dx * 0.3;
-    y += dy * 0.3;
-    s += ds * 0.3;
+    if (!settled) {
+      x += dx * 0.3;
+      y += dy * 0.3;
+      s += ds * 0.3;
+    }
     applyTransform();
     rafId = requestAnimationFrame(animate);
   }
@@ -215,23 +252,44 @@
       clampPan();
       if (grow) {
         // Open like the settings window:
-        // start centered at 94% of the fit
-        // size and ease up to full. (An
-        // earlier version eased in from the
-        // default state — top-left at scale
-        // 1 — which read as a jolt before
-        // the image settled.)
-        if (rafId) {
-          cancelAnimationFrame(rafId);
-          rafId = 0;
-        }
-        s = ts * 0.94;
-        x = (vw - iw * s) / 2;
-        y = (vh - ih * s) / 2;
+        // snap to the fit state, then let
+        // the time-based open animation
+        // scale it in from 94%.
+        x = tx; y = ty; s = ts;
+        openScale = 0.94;
+        openAnim = {
+          start: performance.now(), dur: 280
+        };
         applyTransform();
       }
       kick();
     }
+  }
+
+  // Open at the size the original will
+  // occupy — the viewport filled at the
+  // photo's aspect ratio — rather than
+  // the preview's own fit size. Fitting
+  // to the preview first and refitting
+  // when the original arrived changed
+  // the shown size mid-open; with this,
+  // the swap only sharpens the image.
+  function openFit() {
+    var vw = window.innerWidth;
+    var vh = window.innerHeight;
+    fitScale = Math.min(vw / iw, vh / ih);
+    var a = iw / ih;
+    var dw = Math.min(vw, vh * a);
+    ts = dw / iw;
+    tx = (vw - dw) / 2;
+    ty = (vh - dw / a) / 2;
+    x = tx; y = ty; s = ts;
+    openScale = 0.94;
+    openAnim = {
+      start: performance.now(), dur: 280
+    };
+    applyTransform();
+    kick();
   }
 
   function show(i) {
@@ -258,38 +316,212 @@
       imgEl.style.width = iw + 'px';
       imgEl.style.height = ih + 'px';
       imgEl.src = item.preview;
-      fit(false, true);
-      var full = new Image();
-      full.onload = function () {
-        var oldW = iw, oldH = ih;
-        iw = full.naturalWidth;
-        ih = full.naturalHeight;
-        imgEl.style.width = iw + 'px';
-        imgEl.style.height = ih + 'px';
-        imgEl.src = item.url;
-        if (interacted && oldW > 0) {
-          // The original is bigger than the
-          // preview: rescale so the shown
-          // size does not jump, keeping the
-          // displayed center where it was.
-          var cx = tx + oldW * ts / 2;
-          var cy = ty + oldH * ts / 2;
-          ts = ts * oldW / iw;
-          s = s * oldW / iw;
-          tx = cx - iw * ts / 2;
-          ty = cy - ih * ts / 2;
-          fitScale = Math.min(
-            window.innerWidth / iw,
-            window.innerHeight / ih);
-          clampPan();
-          kick();
-        } else {
-          fit(false, true);
-        }
-      };
-      full.src = item.url;
+      openFit();
+      loadOrig(item);
+      prefetchNeighbors();
     };
     pre.src = item.preview;
+  }
+
+  // Swap the shown preview for the original
+  // image. Ignored if the user has already
+  // moved on to another photo. While the
+  // open animation is still running, the
+  // swap waits for it to finish: putting a
+  // multi-megapixel image into the layer
+  // mid-animation made the compositor
+  // re-rasterize it at every step, which
+  // read as stutter (and an earlier version
+  // restarted the grow on the swap, which
+  // stuttered too). The preview and the
+  // original display at the same size, so
+  // the swap itself is invisible.
+  function loadOrig(item) {
+    var full = new Image();
+    full.onload = function () {
+      if (!overlay || !imgEl) return;
+      if (items[index] !== item) return;
+      if (openAnim && !interacted) {
+        var retry = setInterval(function () {
+          if (!overlay || !imgEl ||
+              items[index] !== item) {
+            clearInterval(retry);
+            return;
+          }
+          if (!openAnim || interacted) {
+            clearInterval(retry);
+            swapOrig(item, full);
+          }
+        }, 50);
+        return;
+      }
+      swapOrig(item, full);
+    };
+    full.src = item.url;
+  }
+
+  function swapOrig(item, full) {
+    if (!overlay || !imgEl) return;
+    if (items[index] !== item) return;
+    var oldW = iw, oldH = ih;
+    iw = full.naturalWidth;
+    ih = full.naturalHeight;
+    imgEl.style.width = iw + 'px';
+    imgEl.style.height = ih + 'px';
+    imgEl.src = item.url;
+    if (oldW > 0) {
+      // The original is bigger than the
+      // preview: rescale so the shown
+      // size does not jump, keeping the
+      // displayed center where it was.
+      // The swap only sharpens the image;
+      // it never resizes it.
+      var cx = tx + oldW * ts / 2;
+      var cy = ty + oldH * ts / 2;
+      ts = ts * oldW / iw;
+      s = s * oldW / iw;
+      tx = cx - iw * ts / 2;
+      ty = cy - ih * ts / 2;
+      fitScale = Math.min(
+        window.innerWidth / iw,
+        window.innerHeight / ih);
+      clampPan();
+      kick();
+    } else {
+      fit(false, false);
+    }
+  }
+
+  // The centered fit rect for an image of
+  // the given natural size (same math as
+  // fit(), without touching the state).
+  function fitRect(w, h) {
+    var vw = window.innerWidth;
+    var vh = window.innerHeight;
+    var fs = Math.min(vw / w, vh / h);
+    var sc = Math.min(fs, 1);
+    if (sc < fs * 0.2) sc = fs;
+    return {
+      fs: fs, s: sc,
+      x: (vw - w * sc) / 2,
+      y: (vh - h * sc) / 2
+    };
+  }
+
+  function setRect(el, r) {
+    el.style.transform =
+      'translate(' + r.x + 'px,' + r.y +
+      'px) scale(' + r.s + ')';
+  }
+
+  // Switching photos slides sideways like
+  // a card: the current photo slides out
+  // while the next one slides in.
+  function slideTo(newIndex, dir) {
+    if (sliding || items.length < 2) return;
+    var target =
+      (newIndex + items.length) % items.length;
+    if (target === index) return;
+    sliding = true;
+    closeMenu();
+    openAnim = null;
+    openScale = 1;
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    index = target;
+    var item = items[index];
+    interacted = false;
+    countEl.textContent =
+      (index + 1) + ' / ' + items.length;
+    var oldImg = imgEl;
+    // The outgoing photo starts from the
+    // rect it is actually shown at.
+    x = tx; y = ty; s = ts;
+    var rOld = { s: ts, x: tx, y: ty };
+    setRect(oldImg, rOld);
+    // Slide the ORIGINAL at its true fit
+    // size — the same size show() would
+    // end at — so nothing resizes when the
+    // slide ends. Predicting the size from
+    // the preview was wrong whenever the
+    // preview's size class or crop differed
+    // from the original's. Neighbouring
+    // originals are prefetched (below), so
+    // this load is usually a cache hit and
+    // the slide starts at once.
+    var full = new Image();
+    full.onload = function () {
+      if (!overlay || imgEl !== oldImg) {
+        sliding = false;
+        return;
+      }
+      var w = full.naturalWidth;
+      var h = full.naturalHeight;
+      var rNew = fitRect(w, h);
+      var newImg =
+        document.createElement('img');
+      newImg.draggable = false;
+      newImg.src = item.url;
+      newImg.style.width = w + 'px';
+      newImg.style.height = h + 'px';
+      overlay.appendChild(newImg);
+      var off = window.innerWidth + 80;
+      var start = performance.now();
+      var dur = 320;
+      function frame(now) {
+        var p = (now - start) / dur;
+        if (p > 1) p = 1;
+        var e = 1 - Math.pow(1 - p, 3);
+        setRect(oldImg, {
+          s: rOld.s,
+          x: rOld.x - dir * off * e,
+          y: rOld.y
+        });
+        oldImg.style.opacity =
+          String(1 - e * 0.6);
+        setRect(newImg, {
+          s: rNew.s,
+          x: rNew.x + dir * off * (1 - e),
+          y: rNew.y
+        });
+        if (p < 1) {
+          requestAnimationFrame(frame);
+          return;
+        }
+        oldImg.remove();
+        imgEl = newImg;
+        iw = w; ih = h;
+        fitScale = rNew.fs;
+        x = tx = rNew.x;
+        y = ty = rNew.y;
+        s = ts = rNew.s;
+        applyTransform();
+        sliding = false;
+        prefetchNeighbors();
+      }
+      requestAnimationFrame(frame);
+    };
+    full.onerror = function () {
+      sliding = false;
+      if (overlay) show(index);
+    };
+    full.src = item.url;
+  }
+
+  // Warm the cache with the neighbouring
+  // photos' originals so sliding to them
+  // starts without a network wait.
+  function prefetchNeighbors() {
+    if (items.length < 2) return;
+    var n = items.length;
+    var a = new Image();
+    a.src = items[(index + 1) % n].url;
+    if (n > 2) {
+      var b = new Image();
+      b.src = items[(index - 1 + n) % n].url;
+    }
   }
 
   function open(list, startIndex) {
@@ -323,7 +555,7 @@
     prevBtn.addEventListener('click',
       function (e) {
         e.stopPropagation();
-        show(index - 1);
+        slideTo(index - 1, -1);
       });
     overlay.appendChild(prevBtn);
     var nextBtn = document.createElement('div');
@@ -335,7 +567,7 @@
     nextBtn.addEventListener('click',
       function (e) {
         e.stopPropagation();
-        show(index + 1);
+        slideTo(index + 1, 1);
       });
     overlay.appendChild(nextBtn);
     toastEl = document.createElement('div');
@@ -392,16 +624,50 @@
       onPointerDown);
     overlay.addEventListener('dblclick',
       onDblClick);
+    // The mouse forward button closes too
+    // (the back button arrives as a popstate
+    // — see below).
+    overlay.addEventListener('mousedown',
+      function (e) {
+        if (e.button === 4) {
+          e.preventDefault();
+          close();
+        }
+      }, true);
     document.body.appendChild(overlay);
+    // Park a history entry so the mouse
+    // back button (and browser back) closes
+    // the viewer instead of navigating. The
+    // entry keeps the same URL, so X's own
+    // router treats the pop as a no-op.
+    popped = false;
+    try {
+      if (!(history.state &&
+          history.state.twuiViewer)) {
+        history.pushState(
+          { twuiViewer: 1 }, '');
+      }
+    } catch (err) {}
+    window.addEventListener('popstate',
+      onPopState);
     document.documentElement.style.overflow =
       'hidden';
     show(startIndex);
+  }
+
+  function onPopState() {
+    if (!overlay) return;
+    popped = true;
+    close();
   }
 
   function close() {
     if (!overlay) return;
     if (rafId) cancelAnimationFrame(rafId);
     rafId = 0;
+    openAnim = null;
+    openScale = 1;
+    sliding = false;
     overlay.remove();
     overlay = null;
     imgEl = null;
@@ -410,9 +676,24 @@
     document.documentElement.style.overflow = '';
     document.removeEventListener('keydown',
       onKey, true);
+    window.removeEventListener('popstate',
+      onPopState);
+    // Give back the parked history entry,
+    // unless the close came from the pop
+    // itself (back button).
+    if (!popped) {
+      try {
+        if (history.state &&
+            history.state.twuiViewer) {
+          history.back();
+        }
+      } catch (err) {}
+    }
+    popped = false;
   }
 
   function onWheel(e) {
+    if (sliding) return;
     e.preventDefault();
     closeMenu();
     interacted = true;
@@ -435,6 +716,7 @@
 
   var drag = null;
   function onPointerDown(e) {
+    if (sliding) return;
     if (e.target !== overlay &&
         e.target !== imgEl) {
       return;
@@ -517,9 +799,9 @@
         close();
       }
     } else if (e.key === 'ArrowLeft') {
-      show(index - 1);
+      slideTo(index - 1, -1);
     } else if (e.key === 'ArrowRight') {
-      show(index + 1);
+      slideTo(index + 1, 1);
     }
   }
 

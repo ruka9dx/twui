@@ -2218,7 +2218,6 @@ namespace Twui
                 BackColor = Color.Transparent,
             };
             page.Controls.Add(viewerNote);
-
             // Window behavior: always-on-top
             // and opacity, for parking the
             // timeline at the edge of the
