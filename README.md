@@ -4,8 +4,6 @@
 
 Browse X (formerly Twitter) without a browser, in a small native app.
 
-Started as a small personal tool, now a full little client with Control Panel for Twitter built in!
-
 ![.NET Framework](https://img.shields.io/badge/.NET_Framework-4.8-512BD4?style=flat-square&logo=dotnet&logoColor=white) ![C#](https://img.shields.io/badge/C%23-239120?style=flat-square&logo=csharp&logoColor=white) ![Windows](https://img.shields.io/badge/Windows-0078D6?style=flat-square&logo=windows&logoColor=white) ![GitHub release](https://img.shields.io/github/v/release/ruka9dx/twui?style=flat-square) ![Downloads](https://img.shields.io/github/downloads/ruka9dx/twui/total?style=flat-square)
 
 ---
@@ -64,8 +62,6 @@ Note: `v1.0` is intentionally not used yet — the beta counter keeps incrementi
 **Windows向けのX専用クライアント**
 
 ブラウザなしでX（旧Twitter）を見られる、小さなネイティブアプリ。
-
-もともとは個人用の小さなツールとして作り始めたけど、今はControl Panel for Twitter内蔵のちゃんとしたクライアントになった！
 
 ![.NET Framework](https://img.shields.io/badge/.NET_Framework-4.8-512BD4?style=flat-square&logo=dotnet&logoColor=white) ![C#](https://img.shields.io/badge/C%23-239120?style=flat-square&logo=csharp&logoColor=white) ![Windows](https://img.shields.io/badge/Windows-0078D6?style=flat-square&logo=windows&logoColor=white) ![GitHub release](https://img.shields.io/github/v/release/ruka9dx/twui?style=flat-square) ![Downloads](https://img.shields.io/github/downloads/ruka9dx/twui/total?style=flat-square)
 
