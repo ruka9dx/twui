@@ -23,7 +23,8 @@
   var style = document.createElement('style');
   style.textContent =
     '.twui-viewer{position:fixed;inset:0;' +
-    'z-index:99999;background:rgba(0,0,0,.93);' +
+    'z-index:2147483647;' +
+    'background:rgba(0,0,0,.93);' +
     'overflow:hidden;cursor:zoom-in;' +
     'user-select:none;-webkit-user-select:none;}' +
     '.twui-viewer img{position:absolute;' +
@@ -163,6 +164,15 @@
   var interacted = false;
   var sliding = false;
   var popped = false;
+  // Closing on pointerup lets the click
+  // that follows fall through to whatever
+  // is under the cursor — the original
+  // photo (reopening the viewer) or a
+  // notification (navigating away). Only
+  // that one fall-through click is
+  // swallowed, so rapid open/close is
+  // unaffected.
+  var suppressNextClick = false;
   // The open animation is time-based, not
   // frame-based: the open scale eases from
   // 0.94 to 1 over 280ms with an ease-out
@@ -767,8 +777,15 @@
       return;
     }
     // A plain click on the backdrop (not a
-    // drag, not on the image) closes.
+    // drag, not on the image) closes. The
+    // click event trailing this pointerup
+    // would land on whatever is underneath,
+    // so it is swallowed exactly once.
     if (!wasDrag && e.target === overlay) {
+      suppressNextClick = true;
+      setTimeout(function () {
+        suppressNextClick = false;
+      }, 100);
       close();
     }
   }
@@ -807,7 +824,25 @@
 
   document.addEventListener('click',
     function (e) {
-      if (!enabled || overlay) return;
+      if (suppressNextClick) {
+        suppressNextClick = false;
+        e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation();
+        return;
+      }
+      if (overlay) {
+        // Nothing under the viewer may be
+        // clicked through (notifications
+        // and the like sit in high layers).
+        if (!overlay.contains(e.target)) {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+        }
+        return;
+      }
+      if (!enabled) return;
       if (e.button !== 0 || e.ctrlKey ||
           e.metaKey || e.shiftKey ||
           e.altKey) {

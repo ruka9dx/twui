@@ -40,6 +40,7 @@ A personal project, shared as-is. [Control Panel for Twitter](https://github.com
 
 This project uses a **custom versioning system**: versions are named `vbeta-N`, where N is simply the number of updates so far.
 
+- **vbeta-38** – Local bookmark folders, like X Premium's but stored only on this PC: a folder button on every tweet (right of the download button) opens a checkbox list of your folders, and the bookmarks button in the title bar opens the saved tweets. With media saving on (Settings → Bookmarks), a saved tweet's photos and videos are downloaded alongside it, so they stay viewable after the original is deleted. The whole feature can be turned off in the same place. Also fixed: always-on-top, opacity, the image viewer toggle and WebView suspend were not being saved across restarts.
 - **vbeta-37** – Viewer polish: the mouse side buttons close the viewer, the open animation is slower and smoother (time-based, like the settings window), and switching photos slides sideways like a card. The original image now swaps in only after the open animation settles, so the grow no longer stutters on large photos, and photo switching slides the original itself so the size never changes when the slide ends. The viewer can be turned off under Settings → Display → Image viewer. Also fixed: with the window maximized, the page could stay clipped by the window's frame thickness, leaving the scrollbar half off the right edge of the screen. (A built-in video viewer was tried and removed again: it kept fighting X's own player.)
 - **vbeta-36** – The built-in image viewer has a right-click menu now, with a copy action that puts the shown image on the clipboard. The WebView's own right-click menus are pruned too: no developer tools, print or save-page items.
 - **vbeta-35** – Three additions: the WebView suspends while the window is minimized to save memory (and resumes on restore), always-on-top and opacity options for parking the timeline at the edge of the screen, and a built-in image viewer with smooth wheel zoom and drag panning.
@@ -97,6 +98,7 @@ twuiはWebView2でx.comを表示し、Control Panel for Twitterを注入する�
 
 このプロジェクトは独自のバージョン表記を使っている： `vbeta-N` の N は更新した回数そのもの。
 
+- **vbeta-38** – ローカルブックマークフォルダを追加。Xプレミアムのブックマークフォルダのように、ツイートのフォルダボタン（ダウンロードボタンの右）からチェックボックスでフォルダ分けして保存でき、タイトルバーのブックマークボタンから一覧を開ける。保存先はこのPCの中だけ。メディア保存（設定→ブックマーク）を有効にすると、保存したツイートの写真・動画も一緒にダウンロードされ、元ツイートが消えても見返せる。機能自体も同じ場所でオフにできる。また、常に最前面・不透明度・画像ビューア・WebView休止の設定が再起動で保存されていなかった問題も直した。
 - **vbeta-37** – 画像ビューアの改善：マウスのサイドボタンで閉じられるようにし、開くアニメーションを設定画面と同じ時間ベースのイージングでゆっくり滑らかに、写真の切り替えはカードのように横へスライドするようにした。原寸画像への差し替えはアニメーションが終わってから行うようにし、大きい画像でも開く動きがかくつかないようにした。スライド切り替えは原寸画像そのものを滑らせるので、スライド終了後に大きさが変わらない。ビューアは設定→画面→画像ビューアでオフにできる。また、ウィンドウ最大化時にページが枠の分だけはみ出し、右端のスクロールバーが半分画面外に出る問題も直した。（動画ビューアは試作したが、X標準のプレイヤーと競合が多かったため削除した）
 - **vbeta-36** – 専用画像ビューアに右クリックメニューを追加し、表示中の画像をクリップボードにコピーできるようにした。WebView標準の右クリックメニューも整理し、開発者ツールや印刷・ページ保存を除いた。
 - **vbeta-35** – 3つの追加：最小化中はWebViewを休止してメモリを節約（復帰時に自動再開）、画面の端に置くための「常に最前面」と不透明度の調整、ホイールで滑らかに拡大・ドラッグ移動できる専用画像ビューア。

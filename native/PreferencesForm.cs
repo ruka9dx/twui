@@ -202,14 +202,17 @@ namespace Twui
         private readonly Panel _generalPage;
         private readonly Panel _displayPage;
         private readonly Panel _downloadsPage;
+        private readonly Panel _bookmarksPage;
         private readonly Panel _navGeneral;
         private readonly Panel _navDisplay;
         private readonly Panel _navDownloads;
+        private readonly Panel _navBookmarks;
         private readonly Panel _navCpt;
         private readonly Panel _navAbout;
         private readonly Label _navGeneralLabel;
         private readonly Label _navDisplayLabel;
         private readonly Label _navDownloadsLabel;
+        private readonly Label _navBookmarksLabel;
         private readonly Label _navCptLabel;
         private readonly Label _navAboutLabel;
 
@@ -236,6 +239,8 @@ namespace Twui
             _languageChanged = languageChanged;
             _accentChanged = accentChanged;
             _windowChanged = windowChanged;
+            Load += (s, e) =>
+                Theme.DarkScrollbars(this);
             Text = Loc.T("環境設定");
             // The gear mark, same as the CPT settings
             // form uses for its own window icon.
@@ -290,21 +295,29 @@ namespace Twui
             _navDownloadsLabel.Click +=
                 (s, e) => ShowPage(2);
             side.Controls.Add(_navDownloads);
+            _navBookmarks = MakeNavItem(
+                Loc.T("ブックマーク"), 132,
+                out _navBookmarksLabel);
+            _navBookmarks.Click +=
+                (s, e) => ShowPage(3);
+            _navBookmarksLabel.Click +=
+                (s, e) => ShowPage(3);
+            side.Controls.Add(_navBookmarks);
             _navCpt = MakeNavItem(
-                "Control Panel for Twitter", 132,
+                "Control Panel for Twitter", 172,
                 out _navCptLabel);
             _navCpt.Click +=
-                (s, e) => ShowPage(3);
+                (s, e) => ShowPage(4);
             _navCptLabel.Click +=
-                (s, e) => ShowPage(3);
+                (s, e) => ShowPage(4);
             side.Controls.Add(_navCpt);
             _navAbout = MakeNavItem(
-                Loc.T("バージョン情報"), 172,
+                Loc.T("バージョン情報"), 212,
                 out _navAboutLabel);
             _navAbout.Click +=
-                (s, e) => ShowPage(4);
+                (s, e) => ShowPage(5);
             _navAboutLabel.Click +=
-                (s, e) => ShowPage(4);
+                (s, e) => ShowPage(5);
             side.Controls.Add(_navAbout);
             Controls.Add(side);
             // Same docking rule as the settings form:
@@ -326,6 +339,11 @@ namespace Twui
                 settings, saveSettings);
             _downloadsPage.Dock = DockStyle.Fill;
             content.Controls.Add(_downloadsPage);
+
+            _bookmarksPage = BuildBookmarksPage(
+                settings, saveSettings);
+            _bookmarksPage.Dock = DockStyle.Fill;
+            content.Controls.Add(_bookmarksPage);
 
             // The CPT settings, embedded.
             _cpt.TopLevel = false;
@@ -1145,6 +1163,32 @@ namespace Twui
                 Cursor = Cursors.Hand,
             };
             panel.Controls.Add(label);
+            // Long labels (Control Panel for
+            // Twitter) clip at scaled DPI,
+            // where the font grows faster than
+            // the fixed sidebar: shrink the
+            // font until the text fits.
+            EventHandler fit = (s, e) =>
+            {
+                var lbl = (Label)s;
+                if (lbl.Tag != null) return;
+                float size = lbl.Font.Size;
+                float floor = Math.Max(7.5f,
+                    size * 0.7f);
+                while (size > floor &&
+                    TextRenderer.MeasureText(
+                        lbl.Text, lbl.Font).Width >
+                        lbl.Width - 2)
+                {
+                    size -= 0.5f;
+                    lbl.Tag = "fitting";
+                    lbl.Font = new Font(
+                        lbl.Font.FontFamily, size);
+                    lbl.Tag = null;
+                }
+            };
+            label.HandleCreated += fit;
+            label.FontChanged += fit;
             return panel;
         }
 
@@ -1156,25 +1200,32 @@ namespace Twui
             _generalPage.Visible = page == 0;
             _displayPage.Visible = page == 1;
             _downloadsPage.Visible = page == 2;
-            _cpt.Visible = page == 3;
-            _about.Visible = page == 4;
+            _bookmarksPage.Visible = page == 3;
+            _cpt.Visible = page == 4;
+            _about.Visible = page == 5;
             StyleNav(_navGeneral, _navGeneralLabel,
                 page == 0);
             StyleNav(_navDisplay, _navDisplayLabel,
                 page == 1);
             StyleNav(_navDownloads,
                 _navDownloadsLabel, page == 2);
+            StyleNav(_navBookmarks,
+                _navBookmarksLabel, page == 3);
             StyleNav(_navCpt, _navCptLabel,
-                page == 3);
-            StyleNav(_navAbout, _navAboutLabel,
                 page == 4);
-            if (page == 4)
+            StyleNav(_navAbout, _navAboutLabel,
+                page == 5);
+            if (page == 5)
             {
                 _about.BringToFront();
             }
-            else if (page == 3)
+            else if (page == 4)
             {
                 _cpt.BringToFront();
+            }
+            else if (page == 3)
+            {
+                _bookmarksPage.BringToFront();
             }
             else if (page == 2)
             {
@@ -1915,11 +1966,316 @@ namespace Twui
             return sb.ToString();
         }
 
+        // Local bookmark folders: the folder
+        // button on every tweet and the
+        // bookmarks window, all stored on this
+        // PC. Media saving keeps the
+        // photos/videos viewable after the
+        // original tweet is deleted.
+        private Panel BuildBookmarksPage(
+            AppSettings settings,
+            Action saveSettings)
+        {
+            var page = new Panel
+            {
+                BackColor = Bg,
+                AutoScroll = true,
+            };
+            var heading = new Label
+            {
+                Text = Loc.T("ブックマーク"),
+                Font = new Font(Font,
+                    FontStyle.Bold),
+                ForeColor = Color.White,
+                AutoSize = true,
+                Location = new Point(20, 18),
+                BackColor = Color.Transparent,
+            };
+            page.Controls.Add(heading);
+            var bookmarksBox = new AccentCheckBox
+            {
+                Text = Loc.T(
+                    "ローカルブックマークを使う"),
+                ForeColor = Color.White,
+                BackColor = Color.Transparent,
+                AutoSize = true,
+                Location = new Point(20, 54),
+                Checked = settings.LocalBookmarks,
+            };
+            var bookmarkMediaBox =
+                new AccentCheckBox
+                {
+                    Text = Loc.T(
+                        "メディアも一緒に保存する"),
+                    ForeColor = Color.White,
+                    BackColor = Color.Transparent,
+                    AutoSize = true,
+                    Location = new Point(44, 82),
+                    Checked =
+                        settings.BookmarkSaveMedia,
+                    Enabled =
+                        settings.LocalBookmarks,
+                };
+            bookmarksBox.CheckedChanged +=
+                (s, e) =>
+                {
+                    settings.LocalBookmarks =
+                        bookmarksBox.Checked;
+                    bookmarkMediaBox.Enabled =
+                        bookmarksBox.Checked;
+                    if (saveSettings != null)
+                    {
+                        saveSettings();
+                    }
+                    if (_windowChanged != null)
+                    {
+                        _windowChanged();
+                    }
+                };
+            bookmarkMediaBox.CheckedChanged +=
+                (s, e) =>
+                {
+                    settings.BookmarkSaveMedia =
+                        bookmarkMediaBox.Checked;
+                    if (saveSettings != null)
+                    {
+                        saveSettings();
+                    }
+                };
+            page.Controls.Add(bookmarksBox);
+            page.Controls.Add(bookmarkMediaBox);
+            var note = new Label
+            {
+                Text = Loc.T(
+                    "ツイートのフォルダボタンから" +
+                    "フォルダ分けして保存できます。" +
+                    "メディア保存を有効にすると、" +
+                    "元ツイートが消えても写真・動画を" +
+                    "見返せます。"),
+                ForeColor = Muted,
+                AutoSize = false,
+                Size = new Size(540, 36),
+                Location = new Point(20, 112),
+                BackColor = Color.Transparent,
+            };
+            page.Controls.Add(note);
+
+            var clickHeading = new Label
+            {
+                Text = Loc.T("クリック時の動作"),
+                Font = new Font(Font,
+                    FontStyle.Bold),
+                ForeColor = Color.White,
+                AutoSize = true,
+                Location = new Point(20, 164),
+                BackColor = Color.Transparent,
+            };
+            page.Controls.Add(clickHeading);
+            // Each radio group needs its own
+            // container, or WinForms treats
+            // every radio on the page as one
+            // group and selections cancel out.
+            var clickGroup = new Panel
+            {
+                Location = new Point(20, 192),
+                Size = new Size(400, 52),
+                BackColor = Bg,
+            };
+            page.Controls.Add(clickGroup);
+            var viewerOpt = new AccentRadioButton
+            {
+                Text = Loc.T("ビューアで開く"),
+                ForeColor = Color.White,
+                BackColor = Color.Transparent,
+                AutoSize = true,
+                Location = new Point(0, 0),
+                Checked =
+                    settings.BookmarkClickViewer,
+            };
+            var tweetOpt = new AccentRadioButton
+            {
+                Text = Loc.T("元ツイートを開く"),
+                ForeColor = Color.White,
+                BackColor = Color.Transparent,
+                AutoSize = true,
+                Location = new Point(0, 28),
+                Checked =
+                    !settings.BookmarkClickViewer,
+            };
+            clickGroup.Controls.Add(viewerOpt);
+            clickGroup.Controls.Add(tweetOpt);
+            viewerOpt.CheckedChanged += (s, e) =>
+            {
+                if (!viewerOpt.Checked) return;
+                settings.BookmarkClickViewer =
+                    true;
+                if (saveSettings != null)
+                {
+                    saveSettings();
+                }
+            };
+            tweetOpt.CheckedChanged += (s, e) =>
+            {
+                if (!tweetOpt.Checked) return;
+                settings.BookmarkClickViewer =
+                    false;
+                if (saveSettings != null)
+                {
+                    saveSettings();
+                }
+            };
+            var clickNote = new Label
+            {
+                Text = Loc.T(
+                    "ブックマーク一覧でツイートを" +
+                    "クリックしたときの動作です。" +
+                    "メディアが無いツイートは、" +
+                    "どちらでも元ツイートを開きます。"),
+                ForeColor = Muted,
+                AutoSize = false,
+                Size = new Size(540, 36),
+                Location = new Point(20, 252),
+                BackColor = Color.Transparent,
+            };
+            page.Controls.Add(clickNote);
+
+            var styleHeading = new Label
+            {
+                Text = Loc.T(
+                    "ブックマークウィンドウ"),
+                Font = new Font(Font,
+                    FontStyle.Bold),
+                ForeColor = Color.White,
+                AutoSize = true,
+                Location = new Point(20, 308),
+                BackColor = Color.Transparent,
+            };
+            page.Controls.Add(styleHeading);
+            var styleGroup = new Panel
+            {
+                Location = new Point(20, 336),
+                Size = new Size(460, 52),
+                BackColor = Bg,
+            };
+            page.Controls.Add(styleGroup);
+            var overlayOpt = new AccentRadioButton
+            {
+                Text = Loc.T("中央に固定" +
+                    "（外側をクリックすると閉じる）"),
+                ForeColor = Color.White,
+                BackColor = Color.Transparent,
+                AutoSize = true,
+                Location = new Point(0, 0),
+                Checked = settings.BookmarkStyle !=
+                    "window",
+            };
+            var windowOpt = new AccentRadioButton
+            {
+                Text = Loc.T(
+                    "ウィンドウ（移動できる）"),
+                ForeColor = Color.White,
+                BackColor = Color.Transparent,
+                AutoSize = true,
+                Location = new Point(0, 28),
+                Checked = settings.BookmarkStyle ==
+                    "window",
+            };
+            styleGroup.Controls.Add(overlayOpt);
+            styleGroup.Controls.Add(windowOpt);
+            overlayOpt.CheckedChanged += (s, e) =>
+            {
+                if (!overlayOpt.Checked) return;
+                settings.BookmarkStyle =
+                    "overlay";
+                if (saveSettings != null)
+                {
+                    saveSettings();
+                }
+            };
+            windowOpt.CheckedChanged += (s, e) =>
+            {
+                if (!windowOpt.Checked) return;
+                settings.BookmarkStyle = "window";
+                if (saveSettings != null)
+                {
+                    saveSettings();
+                }
+            };
+            var sizeLabel = new Label
+            {
+                Text = Loc.T("サイズ"),
+                ForeColor = Color.White,
+                AutoSize = true,
+                Location = new Point(20, 400),
+                BackColor = Color.Transparent,
+            };
+            page.Controls.Add(sizeLabel);
+            var sizeGroup = new Panel
+            {
+                Location = new Point(90, 398),
+                Size = new Size(320, 24),
+                BackColor = Bg,
+            };
+            page.Controls.Add(sizeGroup);
+            string[] sizeKeys =
+                { "small", "medium", "large" };
+            string[] sizeNames =
+                { Loc.T("小"), Loc.T("中"),
+                    Loc.T("大") };
+            for (int i = 0; i < 3; i++)
+            {
+                string key = sizeKeys[i];
+                var opt = new AccentRadioButton
+                {
+                    Text = sizeNames[i],
+                    ForeColor = Color.White,
+                    BackColor =
+                        Color.Transparent,
+                    AutoSize = true,
+                    Location = new Point(
+                        i * 80, 0),
+                    Checked =
+                        settings.BookmarkSize ==
+                            key,
+                };
+                opt.CheckedChanged += (s, e) =>
+                {
+                    if (!opt.Checked) return;
+                    settings.BookmarkSize = key;
+                    if (saveSettings != null)
+                    {
+                        saveSettings();
+                    }
+                };
+                sizeGroup.Controls.Add(opt);
+            }
+            var styleNote = new Label
+            {
+                Text = Loc.T("次に開いたときから" +
+                    "適用されます。中央固定のときは" +
+                    "タイトルバーのボタンでも" +
+                    "大きさを変えられます。"),
+                ForeColor = Muted,
+                AutoSize = false,
+                Size = new Size(540, 36),
+                Location = new Point(20, 430),
+                BackColor = Color.Transparent,
+            };
+            page.Controls.Add(styleNote);
+            return page;
+        }
+
         private Panel BuildDisplayPage(
             AppSettings settings, Action saveSettings,
             Action<int> zoomChanged)
         {
-            var page = new Panel { BackColor = Bg };
+            // Scrolls at the small size preset,
+            // where the sections no longer fit.
+            var page = new Panel
+            {
+                BackColor = Bg,
+                AutoScroll = true,
+            };
             var heading = new Label
             {
                 Text = Loc.T("表示"),
@@ -2350,6 +2706,7 @@ namespace Twui
                 BackColor = Color.Transparent,
             };
             page.Controls.Add(suspendNote);
+
 
             ApplyAccent();
             return page;

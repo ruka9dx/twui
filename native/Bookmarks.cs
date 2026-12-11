@@ -1,0 +1,3187 @@
+// Local bookmark folders: tweets saved into
+// named folders, stored entirely on this PC
+// (bookmarks.json in the state folder), the
+// way X Premium's bookmark folders work but
+// without the subscription. The page side is
+// assets/bookmarks.js (a folder button on
+// every tweet with a checkbox popup); this
+// file is the store plus the native window
+// that lists what was saved. When media
+// saving is on, the host also downloads the
+// tweet's photos/videos into
+// bookmarks-media/<tweet id>/ so they stay
+// viewable after the original is deleted.
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+namespace Twui
+{
+    internal sealed class BookmarkItem
+    {
+        public string Id { get; set; }
+        public string Author { get; set; }
+        public string Text { get; set; }
+        // Remote thumbnail URL captured at save
+        // time (shown when no media was saved).
+        public string Image { get; set; }
+        // ISO timestamp of the first save.
+        public string Added { get; set; }
+        public List<string> Folders { get; set; }
+        // Saved media files, relative to the
+        // state folder ("bookmarks-media/<id>/1.jpg").
+        public List<string> Media { get; set; }
+
+        public BookmarkItem()
+        {
+            Folders = new List<string>();
+            Media = new List<string>();
+        }
+    }
+
+    internal sealed class BookmarkStore
+    {
+        public List<string> Folders { get; set; }
+        public List<BookmarkItem> Items { get; set; }
+
+        public BookmarkStore()
+        {
+            Folders = new List<string>();
+            Items = new List<BookmarkItem>();
+        }
+
+        private const string FileName =
+            "bookmarks.json";
+
+        public static BookmarkStore Load(
+            string stateDir)
+        {
+            try
+            {
+                string path = Path.Combine(
+                    stateDir, FileName);
+                if (File.Exists(path))
+                {
+                    var ser =
+                        new JavaScriptSerializer
+                        {
+                            MaxJsonLength =
+                                int.MaxValue,
+                        };
+                    var store = ser
+                        .Deserialize<BookmarkStore>(
+                            File.ReadAllText(path));
+                    if (store != null)
+                    {
+                        if (store.Folders == null)
+                        {
+                            store.Folders =
+                                new List<string>();
+                        }
+                        if (store.Items == null)
+                        {
+                            store.Items = new
+                                List<BookmarkItem>();
+                        }
+                        foreach (var item in
+                            store.Items)
+                        {
+                            if (item.Folders == null)
+                            {
+                                item.Folders = new
+                                    List<string>();
+                            }
+                            if (item.Media == null)
+                            {
+                                item.Media = new
+                                    List<string>();
+                            }
+                        }
+                        return store;
+                    }
+                }
+            }
+            catch { /* start empty */ }
+            return new BookmarkStore();
+        }
+
+        public void Save(string stateDir)
+        {
+            try
+            {
+                Directory.CreateDirectory(stateDir);
+                var ser = new JavaScriptSerializer
+                {
+                    MaxJsonLength = int.MaxValue,
+                };
+                File.WriteAllText(
+                    Path.Combine(stateDir, FileName),
+                    ser.Serialize(this));
+            }
+            catch { /* best-effort */ }
+        }
+
+        public BookmarkItem Find(string id)
+        {
+            if (id == null) return null;
+            foreach (var item in Items)
+            {
+                if (item.Id == id) return item;
+            }
+            return null;
+        }
+
+        // Add or remove one tweet's membership
+        // in one folder, creating the item (from
+        // the page payload) on first save and
+        // dropping it when its last folder goes.
+        // Returns the item when it still exists
+        // afterwards, else null. The caller
+        // deletes saved media for items that
+        // vanish (see RemoveItem).
+        public BookmarkItem SetMembership(
+            string id, string author, string text,
+            string image, string folder, bool on)
+        {
+            if (string.IsNullOrEmpty(id) ||
+                string.IsNullOrEmpty(folder))
+            {
+                return Find(id);
+            }
+            var item = Find(id);
+            if (on)
+            {
+                if (!Folders.Contains(folder))
+                {
+                    Folders.Add(folder);
+                }
+                if (item == null)
+                {
+                    item = new BookmarkItem
+                    {
+                        Id = id,
+                        Author = author ?? "",
+                        Text = text ?? "",
+                        Image = image ?? "",
+                        Added = DateTime.Now
+                            .ToString("o"),
+                    };
+                    Items.Add(item);
+                }
+                else
+                {
+                    // Refresh the snapshot with
+                    // whatever the page shows now.
+                    if (!string.IsNullOrEmpty(author))
+                    {
+                        item.Author = author;
+                    }
+                    if (!string.IsNullOrEmpty(text))
+                    {
+                        item.Text = text;
+                    }
+                    if (!string.IsNullOrEmpty(image))
+                    {
+                        item.Image = image;
+                    }
+                }
+                if (!item.Folders.Contains(folder))
+                {
+                    item.Folders.Add(folder);
+                }
+                return item;
+            }
+            if (item != null)
+            {
+                item.Folders.Remove(folder);
+                if (item.Folders.Count == 0)
+                {
+                    Items.Remove(item);
+                    return null;
+                }
+            }
+            return item;
+        }
+
+        public bool CreateFolder(string name)
+        {
+            name = (name ?? "").Trim();
+            if (name.Length == 0 ||
+                Folders.Contains(name))
+            {
+                return false;
+            }
+            Folders.Add(name);
+            return true;
+        }
+
+        public bool RenameFolder(
+            string oldName, string newName)
+        {
+            newName = (newName ?? "").Trim();
+            if (newName.Length == 0 ||
+                oldName == newName ||
+                Folders.Contains(newName))
+            {
+                return false;
+            }
+            int i = Folders.IndexOf(oldName);
+            if (i < 0) return false;
+            Folders[i] = newName;
+            foreach (var item in Items)
+            {
+                int j = item.Folders
+                    .IndexOf(oldName);
+                if (j >= 0)
+                {
+                    item.Folders[j] = newName;
+                }
+            }
+            return true;
+        }
+
+        // Delete a folder; items that were only
+        // in it vanish too. Returns the vanished
+        // items so the caller can delete their
+        // saved media.
+        public List<BookmarkItem> DeleteFolder(
+            string name)
+        {
+            var gone = new List<BookmarkItem>();
+            Folders.Remove(name);
+            for (int i = Items.Count - 1;
+                i >= 0; i--)
+            {
+                Items[i].Folders.Remove(name);
+                if (Items[i].Folders.Count == 0)
+                {
+                    gone.Add(Items[i]);
+                    Items.RemoveAt(i);
+                }
+            }
+            return gone;
+        }
+
+        public BookmarkItem RemoveItem(string id)
+        {
+            var item = Find(id);
+            if (item != null)
+            {
+                Items.Remove(item);
+            }
+            return item;
+        }
+
+        public int CountIn(string folder)
+        {
+            if (folder == null) return Items.Count;
+            int n = 0;
+            foreach (var item in Items)
+            {
+                if (item.Folders.Contains(folder))
+                {
+                    n++;
+                }
+            }
+            return n;
+        }
+
+        // The state pushed into the page: folder
+        // names, membership by tweet id, the
+        // accent and the popup's strings.
+        public string StateJson(bool enabled)
+        {
+            var saved = new Dictionary<
+                string, List<string>>();
+            foreach (var item in Items)
+            {
+                saved[item.Id] =
+                    new List<string>(item.Folders);
+            }
+            var root = new Dictionary<
+                string, object>
+            {
+                { "enabled", enabled },
+                { "folders", Folders },
+                { "saved", saved },
+                { "accent",
+                    Theme.ToHex(Theme.Accent) },
+                { "strings",
+                    new Dictionary<string, string>
+                    {
+                        { "title",
+                            Loc.T("ブックマーク") },
+                        { "placeholder",
+                            Loc.T("新しいフォルダ") },
+                        { "add", Loc.T("追加") },
+                    } },
+            };
+            var ser = new JavaScriptSerializer
+            {
+                MaxJsonLength = int.MaxValue,
+            };
+            return ser.Serialize(root);
+        }
+
+        // The folder glyph for the title bar
+        // button, drawn like the settings gear.
+        internal static Bitmap FolderBitmap(
+            Color color)
+        {
+            var bmp = new Bitmap(32, 32);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode =
+                    SmoothingMode.AntiAlias;
+                using (var brush =
+                    new SolidBrush(color))
+                using (var path = new GraphicsPath())
+                {
+                    // Tab on the top-left, body
+                    // below — the classic folder
+                    // silhouette.
+                    path.AddPolygon(new[]
+                    {
+                        new PointF(3, 8),
+                        new PointF(12, 8),
+                        new PointF(15, 12),
+                        new PointF(29, 12),
+                        new PointF(29, 25),
+                        new PointF(3, 25),
+                    });
+                    g.FillPath(brush, path);
+                }
+            }
+            return bmp;
+        }
+    }
+
+    // The bookmarks window: folders on the
+    // left, saved tweets on the right. Modeless
+    // so it can stay open while browsing;
+    // clicking a tweet opens it in the main
+    // window. The host owns persistence and
+    // media downloading; this form mutates the
+    // store and reports through callbacks.
+    internal sealed class BookmarksForm : Form
+    {
+        private static readonly Color Bg =
+            Color.FromArgb(10, 10, 13);
+        private static readonly Color Card =
+            Color.FromArgb(20, 20, 25);
+        private static readonly Color Field =
+            Color.FromArgb(30, 30, 36);
+        private static readonly Color Muted =
+            Color.FromArgb(165, 165, 175);
+
+        private readonly BookmarkStore _store;
+        private readonly string _stateDir;
+        private readonly Action<string> _openTweet;
+        private readonly Action _changed;
+        private readonly Action<BookmarkItem>
+            _saveMedia;
+        // True when clicking a saved tweet
+        // opens the viewer, false for the
+        // original tweet (a preference).
+        private readonly Func<bool>
+            _clickOpensViewer;
+        // View style + sort order live in the
+        // app settings so they survive
+        // restarts.
+        private readonly AppSettings _settings;
+        private readonly Action _saveSettings;
+
+        private readonly Panel _folderList;
+        private readonly Label _header;
+        private readonly Button _deleteFolderBtn;
+        private readonly Button _detailBtn;
+        private readonly Button _galleryBtn;
+        private readonly Button _sortBtn;
+        private readonly TextBox _search;
+        private readonly FlowLayoutPanel _items;
+        private string _selected; // null = all
+        private int _thumbGeneration;
+        private readonly List<Image> _thumbs =
+            new List<Image>();
+
+        // Custom title bar, matching the
+        // settings window (dark, rounded
+        // corners, edge-resizable).
+        private Panel _titleBar;
+        private Button _titleClose;
+        private Button _titleMax;
+        private Button _sizeBtn;
+        // Overlay style: centred on the main
+        // window, click outside / Esc closes,
+        // size from the title-bar button.
+        private bool _overlay;
+        private Rectangle _hostBounds;
+        private bool _dialogOpen;
+        [DllImport("user32.dll")]
+        private static extern int GetWindowLong(
+            IntPtr hwnd, int index);
+
+        [DllImport("user32.dll")]
+        private static extern int SetWindowLong(
+            IntPtr hwnd, int index, int value);
+
+        // For the scale form (see
+        // TryStartScaleAnimation): a layered
+        // window whose content is presented
+        // with UpdateLayeredWindow.
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetDC(
+            IntPtr hwnd);
+
+        [DllImport("user32.dll")]
+        private static extern int ReleaseDC(
+            IntPtr hwnd, IntPtr dc);
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr
+            CreateCompatibleDC(IntPtr dc);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteDC(
+            IntPtr dc);
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr SelectObject(
+            IntPtr dc, IntPtr obj);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteObject(
+            IntPtr obj);
+
+        [System.Runtime.InteropServices
+            .StructLayout(System.Runtime
+            .InteropServices.LayoutKind
+            .Sequential)]
+        private struct UPoint
+        {
+            public int x;
+            public int y;
+        }
+
+        [System.Runtime.InteropServices
+            .StructLayout(System.Runtime
+            .InteropServices.LayoutKind
+            .Sequential)]
+        private struct USize
+        {
+            public int cx;
+            public int cy;
+        }
+
+        [System.Runtime.InteropServices
+            .StructLayout(System.Runtime
+            .InteropServices.LayoutKind
+            .Sequential, Pack = 1)]
+        private struct BlendFunc
+        {
+            public byte BlendOp;
+            public byte BlendFlags;
+            public byte SourceConstantAlpha;
+            public byte AlphaFormat;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool
+            UpdateLayeredWindow(
+                IntPtr hwnd, IntPtr dcDst,
+                ref UPoint ptDst, ref USize size,
+                IntPtr dcSrc, ref UPoint ptSrc,
+                int crKey, ref BlendFunc blend,
+                int flags);
+
+
+        // Overlay open animation, same spec
+        // as the preferences window: grows
+        // from 94% to full size around its
+        // centre as a bitmap picture.
+        private System.Windows.Forms.Timer
+            _animTimer;
+        private Rectangle _animStart;
+        private Rectangle _animFinal;
+        private int _animT0;
+        private Form _scaleForm;
+        private System.Drawing.Bitmap _scaleBmp;
+
+
+        private const int TitleBarHeight = 38;
+
+        // In-window media viewer: an overlay
+        // panel with its own WebView2 (images
+        // and video play right here; saved
+        // files are served through a virtual
+        // host mapping).
+        private Panel _viewer;
+        private WebView2 _viewerWeb;
+        private bool _viewerReady;
+        private Label _viewerTitle;
+        private Label _viewerCounter;
+        private BookmarkItem _viewerItem;
+        // The viewer's playlist: every media
+        // file of every tweet currently shown
+        // in the list, so 前へ/次へ walks the
+        // whole folder, not just one tweet.
+        private sealed class ViewerEntry
+        {
+            public BookmarkItem Item;
+            public string Url;
+            public int IndexInItem;
+            public int CountInItem;
+        }
+
+        private List<ViewerEntry>
+            _viewerEntries =
+                new List<ViewerEntry>();
+        private int _viewerPos;
+        // Items currently shown (folder +
+        // search applied), newest first.
+        private List<BookmarkItem> _shownItems =
+            new List<BookmarkItem>();
+
+        [DllImport("user32.dll")]
+        private static extern bool ReleaseCapture();
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SendMessage(
+            IntPtr hwnd, int msg, IntPtr wParam,
+            IntPtr lParam);
+
+        [DllImport("dwmapi.dll")]
+        private static extern int
+            DwmSetWindowAttribute(
+                IntPtr hwnd, int attr,
+                ref int value, int size);
+
+        [DllImport("uxtheme.dll",
+            CharSet = CharSet.Unicode)]
+        private static extern int SetWindowTheme(
+            IntPtr hwnd, string subAppName,
+            string subIdList);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr
+            GetMessageExtraInfo();
+
+        // Dark scrollbars for the lists.
+        private static void DarkScrollBar(
+            Control control)
+        {
+            EventHandler apply = (s, e) =>
+            {
+                try
+                {
+                    SetWindowTheme(control.Handle,
+                        "DarkMode_Explorer", null);
+                }
+                catch { /* cosmetic */ }
+            };
+            if (control.IsHandleCreated)
+            {
+                apply(control, EventArgs.Empty);
+            }
+            control.HandleCreated += apply;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool IsZoomed(
+            IntPtr hwnd);
+
+        [DllImport("user32.dll")]
+        private static extern int
+            GetSystemMetrics(int index);
+
+        public BookmarksForm(
+            BookmarkStore store, string stateDir,
+            Action<string> openTweet,
+            Action changed,
+            Action<BookmarkItem> saveMedia,
+            Func<bool> clickOpensViewer,
+            AppSettings settings,
+            Action saveSettings)
+        {
+            _store = store;
+            _stateDir = stateDir;
+            _openTweet = openTweet;
+            _changed = changed;
+            _saveMedia = saveMedia;
+            _clickOpensViewer = clickOpensViewer;
+            _settings = settings;
+            _saveSettings = saveSettings;
+            Load += (s, e) =>
+                Theme.DarkScrollbars(this);
+
+            Text = Loc.T("ブックマーク");
+            // Looks borderless with a custom
+            // title bar like the settings
+            // window, but keeps the standard
+            // caption styles underneath (see
+            // CreateParams) so resizing and
+            // snapping are the OS's own and the
+            // content runs right to the window
+            // edge — no visible frame rim.
+            FormBorderStyle = FormBorderStyle.None;
+            ClientSize = new Size(880, 600);
+            MinimumSize = new Size(640, 420);
+            StartPosition =
+                FormStartPosition.CenterParent;
+            BackColor = Bg;
+            ForeColor = Color.White;
+            Font = new Font("Yu Gothic UI", 9f);
+            ShowInTaskbar = false;
+            KeyPreview = true;
+            DoubleBuffered = true;
+            try
+            {
+                Icon = Icon.FromHandle(
+                    BookmarkStore.FolderBitmap(
+                        Theme.Accent).GetHicon());
+            }
+            catch { /* icon is cosmetic */ }
+            // Dark frame like the main window:
+            // without the immersive dark mode
+            // attribute DWM draws the window
+            // border white, and the rounded
+            // corners come from DWM too (a GDI
+            // region fought the DWM shadow and
+            // broke up when the window moved
+            // between monitors).
+            try
+            {
+                int dark = 1;
+                if (DwmSetWindowAttribute(
+                        Handle, 20, ref dark,
+                        sizeof(int)) != 0)
+                {
+                    DwmSetWindowAttribute(
+                        Handle, 19, ref dark,
+                        sizeof(int));
+                }
+                int round = 2; // DWMWCP_ROUND
+                DwmSetWindowAttribute(
+                    Handle, 33, ref round,
+                    sizeof(int));
+                int border = 0x0036332F;
+                DwmSetWindowAttribute(
+                    Handle, 34, ref border,
+                    sizeof(int));
+            }
+            catch { /* frame colour is cosmetic */ }
+            Resize += (s, e) =>
+            {
+                if (_titleMax != null)
+                {
+                    _titleMax.Text = WindowState ==
+                        FormWindowState.Maximized
+                        ? "❐" : "□";
+                }
+            };
+            KeyDown += OnViewerKeyDown;
+            Deactivate += (s, e) =>
+            {
+                if (_overlay && !_dialogOpen &&
+                    Visible)
+                {
+                    Close();
+                }
+            };
+
+            // Title bar: folder glyph + name on
+            // the left (the drag area), close
+            // glyph on the right.
+            _titleBar = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = TitleBarHeight,
+                BackColor = Card,
+            };
+            var titleIcon = new PictureBox
+            {
+                Location = new Point(12, 10),
+                Size = new Size(18, 18),
+                SizeMode =
+                    PictureBoxSizeMode.Zoom,
+                BackColor = Card,
+            };
+            try
+            {
+                titleIcon.Image = new Bitmap(
+                    BookmarkStore.FolderBitmap(
+                        Theme.Accent),
+                    new Size(18, 18));
+            }
+            catch { /* icon is cosmetic */ }
+            _titleBar.Controls.Add(titleIcon);
+            var titleLabel = new Label
+            {
+                Text = Loc.T("ブックマーク"),
+                ForeColor = Color.White,
+                AutoSize = true,
+                Location = new Point(38, 11),
+                BackColor = Card,
+            };
+            _titleBar.Controls.Add(titleLabel);
+            _titleClose = new Button
+            {
+                Text = "✕",
+                Font = new Font("Yu Gothic UI", 10f),
+                Dock = DockStyle.Right,
+                Width = 46,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Card,
+                ForeColor = Color.White,
+                TabStop = false,
+                Cursor = Cursors.Hand,
+            };
+            _titleClose.FlatAppearance
+                .BorderSize = 0;
+            _titleClose.FlatAppearance
+                .MouseOverBackColor =
+                    Color.FromArgb(232, 17, 35);
+            _titleClose.Click +=
+                (s, e) => Close();
+            _titleMax = new Button
+            {
+                Text = "□",
+                Font = new Font("Yu Gothic UI", 10f),
+                Dock = DockStyle.Right,
+                Width = 46,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Card,
+                ForeColor = Color.White,
+                TabStop = false,
+                Cursor = Cursors.Hand,
+            };
+            _titleMax.FlatAppearance.BorderSize = 0;
+            _titleMax.FlatAppearance
+                .MouseOverBackColor =
+                    Color.FromArgb(45, 45, 52);
+            _titleMax.Click +=
+                (s, e) => ToggleMaximize();
+            // Docked right in reverse add
+            // order: maximize first, then close
+            // takes the far-right slot, as on
+            // every Windows title bar.
+            _sizeBtn = new Button
+            {
+                Text = Loc.T("中"),
+                Font = new Font(
+                    "Yu Gothic UI", 10f),
+                Dock = DockStyle.Right,
+                Width = 46,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Card,
+                ForeColor = Color.White,
+                TabStop = false,
+                Cursor = Cursors.Hand,
+                Visible = false,
+            };
+            _sizeBtn.FlatAppearance.BorderSize = 0;
+            _sizeBtn.FlatAppearance
+                .MouseOverBackColor =
+                    Color.FromArgb(45, 45, 52);
+            _sizeBtn.Click +=
+                (s, e) => CycleSize();
+            _titleBar.Controls.Add(_sizeBtn);
+            _titleBar.Controls.Add(_titleMax);
+            _titleBar.Controls.Add(_titleClose);
+            EventHandler titleDrag = (s, e) =>
+            {
+                if (_overlay) return;
+                var me = e as MouseEventArgs;
+                if (me == null ||
+                    me.Button != MouseButtons.Left)
+                {
+                    return;
+                }
+                if (me.Clicks >= 2)
+                {
+                    ToggleMaximize();
+                    return;
+                }
+                ReleaseCapture();
+                SendMessage(Handle, 0xA1,
+                    (IntPtr)2, IntPtr.Zero);
+            };
+            _titleBar.MouseDown +=
+                (s, e) => titleDrag(s, e);
+            titleLabel.MouseDown +=
+                (s, e) => titleDrag(s, e);
+            titleIcon.MouseDown +=
+                (s, e) => titleDrag(s, e);
+
+            // Left: folder list + actions.
+            var left = new Panel
+            {
+                Dock = DockStyle.Left,
+                Width = 208,
+                BackColor = Card,
+                Size = new Size(208, 562),
+            };
+            var folderHead = new Label
+            {
+                Text = Loc.T("フォルダ"),
+                Font = new Font(Font,
+                    FontStyle.Bold),
+                ForeColor = Color.White,
+                AutoSize = true,
+                Location = new Point(16, 14),
+                BackColor = Card,
+            };
+            left.Controls.Add(folderHead);
+            _folderList = new Panel
+            {
+                Location = new Point(8, 42),
+                Size = new Size(192, 460),
+                Anchor = AnchorStyles.Top |
+                    AnchorStyles.Bottom |
+                    AnchorStyles.Left |
+                    AnchorStyles.Right,
+                AutoScroll = true,
+                BackColor = Card,
+            };
+            left.Controls.Add(_folderList);
+            DarkScrollBar(_folderList);
+            var actions = new Panel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 42,
+                BackColor = Card,
+            };
+            var newBtn = MakeActionButton(
+                Loc.T("新規フォルダ"), 8, 4, 92);
+            newBtn.Click += (s, e) => NewFolder();
+            var renameBtn = MakeActionButton(
+                Loc.T("名前変更"), 108, 4, 92);
+            renameBtn.Click +=
+                (s, e) => RenameFolder();
+            // Folder deletion lives up by the
+            // refresh button, away from the
+            // everyday folder actions — a
+            // stray 削除 down here was scary.
+            actions.Controls.Add(newBtn);
+            actions.Controls.Add(renameBtn);
+            left.Controls.Add(actions);
+            Controls.Add(left);
+
+            // Right: header, search, items.
+            // The starting size matters: the
+            // anchored children measure their
+            // edge distances from it, and the
+            // default 200x100 left the search
+            // field hanging off the right edge.
+            var right = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = Bg,
+                Size = new Size(672, 562),
+            };
+            _header = new Label
+            {
+                Font = new Font(Font,
+                    FontStyle.Bold),
+                ForeColor = Color.White,
+                AutoSize = true,
+                Location = new Point(16, 14),
+                BackColor = Bg,
+            };
+            right.Controls.Add(_header);
+            var refreshBtn = new Button
+            {
+                Text = "⟳ " + Loc.T("更新"),
+                Width = 84,
+                Height = 26,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Field,
+                ForeColor = Color.White,
+                Location = new Point(572, 10),
+                Anchor = AnchorStyles.Top |
+                    AnchorStyles.Right,
+                TabStop = false,
+                Cursor = Cursors.Hand,
+            };
+            refreshBtn.FlatAppearance
+                .BorderSize = 0;
+            refreshBtn.Click +=
+                (s, e) => RefreshAll();
+            right.Controls.Add(refreshBtn);
+            _deleteFolderBtn = new Button
+            {
+                Text = Loc.T("フォルダを削除"),
+                Width = 128,
+                Height = 26,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Field,
+                ForeColor =
+                    Color.FromArgb(244, 33, 46),
+                Location = new Point(436, 10),
+                Anchor = AnchorStyles.Top |
+                    AnchorStyles.Right,
+                TabStop = false,
+                Cursor = Cursors.Hand,
+                Enabled = false,
+            };
+            _deleteFolderBtn.FlatAppearance
+                .BorderSize = 0;
+            _deleteFolderBtn.Click +=
+                (s, e) => DeleteFolder();
+            right.Controls.Add(_deleteFolderBtn);
+            // View style (detailed rows vs
+            // big-thumbnail gallery) and sort
+            // direction, left of the delete
+            // button.
+            _sortBtn = MakeHeaderButton(
+                "", 324, 104);
+            _sortBtn.Click += (s, e) =>
+            {
+                _settings.BookmarkSortAsc =
+                    !_settings.BookmarkSortAsc;
+                SaveViewSettings();
+                RefreshItems();
+            };
+            right.Controls.Add(_sortBtn);
+            _galleryBtn = MakeHeaderButton(
+                Loc.T("ギャラリー"), 232, 84);
+            _galleryBtn.Click += (s, e) =>
+                SetGallery(true);
+            right.Controls.Add(_galleryBtn);
+            _detailBtn = MakeHeaderButton(
+                Loc.T("詳細"), 168, 56);
+            _detailBtn.Click += (s, e) =>
+                SetGallery(false);
+            right.Controls.Add(_detailBtn);
+            UpdateViewButtons();
+            var searchField = new Panel
+            {
+                Location = new Point(16, 42),
+                Size = new Size(640, 30),
+                BackColor = Field,
+                Anchor = AnchorStyles.Top |
+                    AnchorStyles.Left |
+                    AnchorStyles.Right,
+            };
+            _search = new TextBox
+            {
+                ForeColor = Color.White,
+                BackColor = Field,
+                BorderStyle = BorderStyle.None,
+                Font = new Font("Yu Gothic UI", 10f),
+                Location = new Point(8, 6),
+                Size = new Size(624, 20),
+                Anchor = AnchorStyles.Top |
+                    AnchorStyles.Left |
+                    AnchorStyles.Right,
+            };
+            _search.TextChanged +=
+                (s, e) => RefreshItems();
+            searchField.Controls.Add(_search);
+            right.Controls.Add(searchField);
+            _items = new FlowLayoutPanel
+            {
+                Location = new Point(8, 82),
+                Size = new Size(640, 500),
+                Anchor = AnchorStyles.Top |
+                    AnchorStyles.Bottom |
+                    AnchorStyles.Left |
+                    AnchorStyles.Right,
+                AutoScroll = true,
+                FlowDirection =
+                    FlowDirection.TopDown,
+                WrapContents = false,
+                BackColor = Bg,
+            };
+            _items.Resize += (s, e) =>
+            {
+                if (_settings.BookmarkGallery)
+                {
+                    return;
+                }
+                foreach (Control row in
+                    _items.Controls)
+                {
+                    row.Width = RowWidth();
+                }
+            };
+            right.Controls.Add(_items);
+            DarkScrollBar(_items);
+            Controls.Add(right);
+            Controls.SetChildIndex(right, 0);
+            // Docked after the fill panel, so it
+            // takes the top strip first.
+            Controls.Add(_titleBar);
+
+            BuildViewer();
+            // The host refreshes after showing
+            // the window; building every row
+            // (and decoding thumbnails) here
+            // made opening slower as bookmarks
+            // piled up.
+            _touchScroll = new TouchScrollFilter(
+                this, _items, _folderList);
+            Application.AddMessageFilter(
+                _touchScroll);
+            FormClosed += (s, e) =>
+                Application.RemoveMessageFilter(
+                    _touchScroll);
+        }
+
+        private readonly TouchScrollFilter
+            _touchScroll;
+
+        // Touch drag scrolling for the lists:
+        // WinForms panels do not pan on touch,
+        // so touch-promoted mouse messages are
+        // turned into scrolling here. Real
+        // mouse drags are left alone (the
+        // extra-info signature tells them
+        // apart), and a drag that scrolled
+        // does not also click the row under
+        // the finger.
+        private sealed class TouchScrollFilter
+            : IMessageFilter
+        {
+            private readonly Form _form;
+            private readonly Control[] _panels;
+            private Control _panel;
+            private int _startY;
+            private int _startScroll;
+            private bool _moved;
+
+            public TouchScrollFilter(
+                Form form, params Control[] panels)
+            {
+                _form = form;
+                _panels = panels;
+            }
+
+            private static bool FromTouch()
+            {
+                long extra =
+                    GetMessageExtraInfo()
+                        .ToInt64();
+                return (extra & 0xFFFFFF00) ==
+                    0xFF515700;
+            }
+
+            private Control PanelOf(IntPtr hwnd)
+            {
+                var control =
+                    Control.FromHandle(hwnd);
+                while (control != null)
+                {
+                    foreach (var panel in _panels)
+                    {
+                        if (control == panel)
+                        {
+                            return panel;
+                        }
+                    }
+                    control = control.Parent;
+                }
+                return null;
+            }
+
+            public bool PreFilterMessage(
+                ref Message m)
+            {
+                const int WM_LBUTTONDOWN = 0x0201;
+                const int WM_LBUTTONUP = 0x0202;
+                const int WM_MOUSEMOVE = 0x0200;
+                if (!_form.Visible ||
+                    !FromTouch())
+                {
+                    return false;
+                }
+                int mx = (short)(
+                    m.LParam.ToInt64() & 0xFFFF);
+                int my = (short)(
+                    (m.LParam.ToInt64() >> 16) &
+                    0xFFFF);
+                var target =
+                    Control.FromHandle(m.HWnd);
+                int screenY = target != null
+                    ? target.PointToScreen(
+                        new Point(mx, my)).Y
+                    : my;
+                if (m.Msg == WM_LBUTTONDOWN)
+                {
+                    _panel = PanelOf(m.HWnd);
+                    if (_panel == null)
+                    {
+                        return false;
+                    }
+                    var scrollable =
+                        _panel as ScrollableControl;
+                    _startY = screenY;
+                    _startScroll = scrollable !=
+                        null
+                        ? -scrollable
+                            .AutoScrollPosition.Y
+                        : 0;
+                    _moved = false;
+                    return false;
+                }
+                if (_panel == null) return false;
+                if (m.Msg == WM_MOUSEMOVE)
+                {
+                    int dy = screenY -
+                        _startY;
+                    if (!_moved &&
+                        Math.Abs(dy) <= 6)
+                    {
+                        return false;
+                    }
+                    _moved = true;
+                    var scrollable =
+                        _panel as ScrollableControl;
+                    if (scrollable != null)
+                    {
+                        scrollable
+                            .AutoScrollPosition =
+                            new Point(
+                                -scrollable
+                                    .AutoScrollPosition
+                                    .X,
+                                _startScroll - dy);
+                    }
+                    return true;
+                }
+                if (m.Msg == WM_LBUTTONUP)
+                {
+                    bool moved = _moved;
+                    _panel = null;
+                    _moved = false;
+                    // Swallow the up so the drag
+                    // does not click the row.
+                    return moved;
+                }
+                return false;
+            }
+        }
+
+        protected override bool ShowFocusCues
+        {
+            get { return false; }
+        }
+
+        // The window looks borderless but
+        // keeps the standard caption styles
+        // (the main window's recipe): without
+        // WS_CAPTION the system refuses Aero
+        // Snap, and without WS_THICKFRAME the
+        // native resize borders go away. The
+        // visible frame is stripped in
+        // WM_NCCALCSIZE below, so the content
+        // runs to the window edge with no rim.
+        protected override CreateParams
+            CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                if (!_overlay)
+                {
+                    // Window style only: real
+                    // caption styles underneath
+                    // for snap/resize. In the
+                    // overlay they made DWM flash
+                    // the old default frame when
+                    // the window first appeared,
+                    // and the overlay is pinned
+                    // anyway, so it needs none.
+                    cp.Style |=
+                        0x00C00000 |  // WS_CAPTION
+                        0x00040000 |  // WS_THICKFRAME
+                        0x00080000 |  // WS_SYSMENU
+                        0x00020000 |  // WS_MINIMIZEBOX
+                        0x00010000;   // WS_MAXIMIZEBOX
+                }
+                return cp;
+            }
+        }
+
+        protected override void WndProc(
+            ref Message m)
+        {
+            if (m.Msg == 0x83)
+            {
+                // WM_NCCALCSIZE: the whole
+                // window rect is client area.
+                // Maximized, the rect overhangs
+                // the screen by the frame
+                // thickness; inset by that much
+                // (see MainForm).
+                try
+                {
+                    if (IsZoomed(Handle))
+                    {
+                        int frame =
+                            GetSystemMetrics(32) +
+                            GetSystemMetrics(92);
+                        var rect =
+                            (NcRect)Marshal
+                            .PtrToStructure(
+                                m.LParam,
+                                typeof(NcRect));
+                        rect.Left += frame;
+                        rect.Top += frame;
+                        rect.Right -= frame;
+                        rect.Bottom -= frame;
+                        Marshal.StructureToPtr(
+                            rect, m.LParam, true);
+                    }
+                    m.Result = IntPtr.Zero;
+                    return;
+                }
+                catch { /* fall through */ }
+            }
+            base.WndProc(ref m);
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NcRect
+        {
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        private void ToggleMaximize()
+        {
+            WindowState = WindowState ==
+                FormWindowState.Maximized
+                ? FormWindowState.Normal
+                : FormWindowState.Maximized;
+        }
+
+        private int RowWidth()
+        {
+            int w = _items.ClientSize.Width - 24;
+            return w < 320 ? 320 : w;
+        }
+
+        private Button MakeActionButton(
+            string text, int x, int y, int width)
+        {
+            var btn = new Button
+            {
+                Text = text,
+                Width = width,
+                Height = 30,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Field,
+                ForeColor = Color.White,
+                Location = new Point(x, y),
+                TabStop = false,
+                Cursor = Cursors.Hand,
+            };
+            btn.FlatAppearance.BorderSize = 0;
+            return btn;
+        }
+
+        // --------------------------------------------------
+        // in-window media viewer
+        // --------------------------------------------------
+        private void BuildViewer()
+        {
+            _viewer = new Panel
+            {
+                BackColor = Bg,
+                Visible = false,
+                Bounds = new Rectangle(
+                    0, TitleBarHeight,
+                    ClientSize.Width,
+                    ClientSize.Height -
+                        TitleBarHeight),
+                Anchor = AnchorStyles.Top |
+                    AnchorStyles.Bottom |
+                    AnchorStyles.Left |
+                    AnchorStyles.Right,
+            };
+            var top = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = TitleBarHeight,
+                BackColor = Card,
+                Size = new Size(880,
+                    TitleBarHeight),
+            };
+            var back = MakeActionButton(
+                "← " + Loc.T("戻る"), 8, 4, 84);
+            back.Click += (s, e) => CloseViewer();
+            top.Controls.Add(back);
+            _viewerTitle = new Label
+            {
+                ForeColor = Color.White,
+                Font = new Font(Font,
+                    FontStyle.Bold),
+                AutoSize = true,
+                Location = new Point(104, 11),
+                BackColor = Card,
+            };
+            top.Controls.Add(_viewerTitle);
+            var openTweet = MakeActionButton(
+                Loc.T("ツイートを開く"), 0, 4, 128);
+            openTweet.Dock = DockStyle.Right;
+            openTweet.Click += (s, e) =>
+            {
+                if (_viewerItem != null)
+                {
+                    OpenTweetOf(_viewerItem);
+                }
+            };
+            top.Controls.Add(openTweet);
+            _viewer.Controls.Add(top);
+
+            var bottom = new Panel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 44,
+                BackColor = Card,
+                // Starting width matters for the
+                // counter label's anchors (see
+                // the search field).
+                Size = new Size(880, 44),
+            };
+            var prev = MakeActionButton(
+                "← " + Loc.T("前へ"), 8, 7, 84);
+            prev.Click += (s, e) =>
+                StepViewer(-1);
+            bottom.Controls.Add(prev);
+            var next = MakeActionButton(
+                Loc.T("次へ") + " →", 0, 7, 84);
+            next.Dock = DockStyle.Right;
+            next.Click += (s, e) =>
+                StepViewer(1);
+            bottom.Controls.Add(next);
+            // Not docked Fill: a transparent
+            // label stretched over the whole
+            // bar paints the bar colour over
+            // the 前へ button beneath it.
+            _viewerCounter = new Label
+            {
+                ForeColor = Muted,
+                Location = new Point(100, 13),
+                Size = new Size(680, 18),
+                Anchor = AnchorStyles.Top |
+                    AnchorStyles.Left |
+                    AnchorStyles.Right,
+                TextAlign =
+                    ContentAlignment.MiddleCenter,
+                BackColor = Card,
+            };
+            bottom.Controls.Add(_viewerCounter);
+            _viewer.Controls.Add(bottom);
+
+            _viewerWeb = new WebView2
+            {
+                Dock = DockStyle.Fill,
+                DefaultBackgroundColor = Bg,
+            };
+            _viewer.Controls.Add(_viewerWeb);
+            _viewer.Controls.SetChildIndex(
+                _viewerWeb, 0);
+
+            Controls.Add(_viewer);
+        }
+
+        private void OpenTweetOf(
+            BookmarkItem item)
+        {
+            string url =
+                string.IsNullOrEmpty(item.Author)
+                ? "https://x.com/i/status/" +
+                  item.Id
+                : "https://x.com/" +
+                  item.Author + "/status/" +
+                  item.Id;
+            if (_openTweet != null)
+            {
+                _openTweet(url);
+            }
+        }
+
+        private bool HasViewableMedia(
+            BookmarkItem item)
+        {
+            return item.Media.Count > 0 ||
+                !string.IsNullOrEmpty(item.Image);
+        }
+
+        private async void OpenViewer(
+            BookmarkItem item)
+        {
+            // Build the playlist from every
+            // tweet in the current list, so
+            // 前へ/次へ crosses tweet
+            // boundaries within the folder.
+            _viewerEntries =
+                new List<ViewerEntry>();
+            var source = _shownItems.Contains(item)
+                ? _shownItems
+                : new List<BookmarkItem> { item };
+            foreach (var entry in source)
+            {
+                var urls = MediaUrlsOf(entry);
+                for (int i = 0;
+                    i < urls.Count; i++)
+                {
+                    _viewerEntries.Add(
+                        new ViewerEntry
+                        {
+                            Item = entry,
+                            Url = urls[i],
+                            IndexInItem = i,
+                            CountInItem =
+                                urls.Count,
+                        });
+                }
+            }
+            _viewerPos = _viewerEntries
+                .FindIndex(e => e.Item == item);
+            if (_viewerPos < 0)
+            {
+                OpenTweetOf(item);
+                return;
+            }
+            _viewer.Visible = true;
+            _viewer.BringToFront();
+            await EnsureViewerWebViewAsync();
+            ShowViewerMedia();
+        }
+
+        private static List<string> MediaUrlsOf(
+            BookmarkItem item)
+        {
+            var urls = new List<string>();
+            foreach (var rel in item.Media)
+            {
+                // bookmarks-media/<id>/<file>
+                // served via the virtual host.
+                string tail =
+                    rel.Replace('\\', '/');
+                const string prefix =
+                    "bookmarks-media/";
+                if (tail.StartsWith(prefix))
+                {
+                    tail = tail.Substring(
+                        prefix.Length);
+                }
+                urls.Add(
+                    "https://twui-media/" + tail);
+            }
+            if (urls.Count == 0 &&
+                !string.IsNullOrEmpty(item.Image))
+            {
+                urls.Add(item.Image);
+            }
+            return urls;
+        }
+
+        private void CloseViewer()
+        {
+            _viewer.Visible = false;
+            _viewerItem = null;
+            try
+            {
+                if (_viewerReady &&
+                    _viewerWeb.CoreWebView2 != null)
+                {
+                    // Stop any playing video.
+                    _viewerWeb.CoreWebView2
+                        .Navigate("about:blank");
+                }
+            }
+            catch { /* already gone */ }
+        }
+
+        private void StepViewer(int delta)
+        {
+            int next = _viewerPos + delta;
+            if (next < 0 ||
+                next >= _viewerEntries.Count)
+            {
+                return;
+            }
+            _viewerPos = next;
+            ShowViewerMedia();
+        }
+
+        private void OnViewerKeyDown(
+            object sender, KeyEventArgs e)
+        {
+            if (!_viewer.Visible)
+            {
+                if (_overlay &&
+                    e.KeyCode == Keys.Escape)
+                {
+                    Close();
+                    e.Handled = true;
+                }
+                return;
+            }
+            if (e.KeyCode == Keys.Escape)
+            {
+                CloseViewer();
+                e.Handled = true;
+            }
+            else if (e.KeyCode == Keys.Left)
+            {
+                StepViewer(-1);
+                e.Handled = true;
+            }
+            else if (e.KeyCode == Keys.Right)
+            {
+                StepViewer(1);
+                e.Handled = true;
+            }
+        }
+
+        private async Task
+            EnsureViewerWebViewAsync()
+        {
+            if (_viewerReady) return;
+            try
+            {
+                string mediaDir = Path.Combine(
+                    _stateDir, "bookmarks-media");
+                Directory.CreateDirectory(mediaDir);
+                var env = await
+                    CoreWebView2Environment
+                        .CreateAsync(null,
+                            Path.Combine(_stateDir,
+                                "bookmarks-webview"));
+                await _viewerWeb
+                    .EnsureCoreWebView2Async(env);
+                var core = _viewerWeb.CoreWebView2;
+                core.Settings
+                    .AreDefaultContextMenusEnabled =
+                    false;
+                core.Settings.IsStatusBarEnabled =
+                    false;
+                core.SetVirtualHostNameToFolderMapping(
+                    "twui-media", mediaDir,
+                    CoreWebView2HostResourceAccessKind
+                        .Allow);
+                _viewerReady = true;
+            }
+            catch { /* viewer stays blank */ }
+        }
+
+        private void ShowViewerMedia()
+        {
+            if (!_viewerReady ||
+                _viewerEntries.Count == 0)
+            {
+                return;
+            }
+            var entry =
+                _viewerEntries[_viewerPos];
+            _viewerItem = entry.Item;
+            _viewerTitle.Text = "@" +
+                (entry.Item.Author ?? "");
+            string url = entry.Url;
+            // Which file within its tweet,
+            // and where in the folder.
+            _viewerCounter.Text =
+                (entry.IndexInItem + 1) +
+                " / " + entry.CountInItem +
+                "  (" + Loc.T("フォルダ内") +
+                " " + (_viewerPos + 1) +
+                " / " + _viewerEntries.Count +
+                ")";
+            string path = url.Split('?')[0]
+                .ToLowerInvariant();
+            bool video = path.EndsWith(".mp4") ||
+                path.EndsWith(".webm") ||
+                path.EndsWith(".mov");
+            string safeUrl =
+                url.Replace("\"", "%22");
+            string body = video
+                ? "<video src=\"" + safeUrl +
+                  "\" controls autoplay></video>"
+                : "<img class=\"fit\" src=\"" +
+                  safeUrl + "\" onclick=\"" +
+                  "this.className=" +
+                  "this.className=='fit'" +
+                  "?'full':'fit';" +
+                  "document.body.style.display=" +
+                  "this.className=='fit'" +
+                  "?'flex':'block'\">";
+            string html =
+                "<!doctype html><html><head>" +
+                "<meta charset=\"utf-8\"><style>" +
+                "html,body{margin:0;height:100%;" +
+                "background:#0a0a0d}" +
+                "body{display:flex;" +
+                "align-items:center;" +
+                "justify-content:center;" +
+                "overflow:auto}" +
+                "img.fit{max-width:100%;" +
+                "max-height:100%;" +
+                "cursor:zoom-in}" +
+                "img.full{cursor:zoom-out}" +
+                "video{max-width:100%;" +
+                "max-height:100%;outline:none}" +
+                "</style></head><body>" + body +
+                "</body></html>";
+            try
+            {
+                _viewerWeb.CoreWebView2
+                    .NavigateToString(html);
+            }
+            catch { /* not ready */ }
+        }
+
+        private void SetComposited(bool on)
+        {
+            if (!IsHandleCreated) return;
+            const int GWL_EXSTYLE = -20;
+            const int WS_EX_COMPOSITED =
+                0x02000000;
+            try
+            {
+                int ex = GetWindowLong(
+                    Handle, GWL_EXSTYLE);
+                int next = on
+                    ? ex | WS_EX_COMPOSITED
+                    : ex & ~WS_EX_COMPOSITED;
+                if (next != ex)
+                {
+                    SetWindowLong(
+                        Handle, GWL_EXSTYLE, next);
+                }
+            }
+            catch { /* cosmetic only */ }
+        }
+
+        public void ShowOverlay(
+            Form owner, Rectangle hostBounds)
+        {
+            _hostBounds = hostBounds;
+            SetComposited(true);
+            _animFinal = new Rectangle(
+                hostBounds.Left + Math.Max(0,
+                    (hostBounds.Width - Width) / 2),
+                hostBounds.Top + Math.Max(0,
+                    (hostBounds.Height - Height) / 2),
+                Width, Height);
+            double s = 0.94;
+            _animStart = new Rectangle(
+                _animFinal.Left + (int)(
+                    _animFinal.Width *
+                    (1 - s) / 2),
+                _animFinal.Top + (int)(
+                    _animFinal.Height *
+                    (1 - s) / 2),
+                (int)(_animFinal.Width * s),
+                (int)(_animFinal.Height * s));
+            if (!TryStartScaleAnimation(owner))
+            {
+                // Fallback: grow the real
+                // window's bounds (the layout
+                // reflows as it grows).
+                Bounds = _animStart;
+                Show(owner);
+                Activate();
+                StartAnimTimer();
+            }
+        }
+
+        private void StartAnimTimer()
+        {
+            if (_animTimer == null)
+            {
+                _animTimer =
+                    new System.Windows.Forms.Timer
+                    {
+                        Interval = 15,
+                    };
+                _animTimer.Tick += AnimTick;
+            }
+            _animT0 = Environment.TickCount;
+            _animTimer.Start();
+        }
+
+        private bool TryStartScaleAnimation(
+            Form owner)
+        {
+            try
+            {
+                Bounds = _animFinal;
+                CreateControl();
+                PerformLayout();
+                var raw = new System.Drawing
+                    .Bitmap(Width, Height,
+                        System.Drawing.Imaging
+                        .PixelFormat
+                        .Format32bppArgb);
+                DrawToBitmap(raw,
+                    new Rectangle(0, 0,
+                        Width, Height));
+                // Cut the corners to
+                // transparency, matching the
+                // real window's rounded region.
+                var bmp = new System.Drawing
+                    .Bitmap(Width, Height,
+                        System.Drawing.Imaging
+                        .PixelFormat
+                        .Format32bppArgb);
+                using (var g = Graphics
+                    .FromImage(bmp))
+                using (var path = RoundPath(
+                    new Rectangle(0, 0,
+                        Width, Height),
+                    18))
+                {
+                    g.Clear(Color.Transparent);
+                    g.SetClip(path);
+                    g.DrawImage(raw, 0, 0);
+                }
+                raw.Dispose();
+                _scaleBmp = bmp;
+                var f = new Form
+                {
+                    FormBorderStyle =
+                        FormBorderStyle.None,
+                    ShowInTaskbar = false,
+                    StartPosition =
+                        FormStartPosition.Manual,
+                    Bounds = _animStart,
+                };
+                f.CreateControl();
+                const int GWL_EXSTYLE = -20;
+                const int WS_EX_LAYERED =
+                    0x00080000;
+                int ex = GetWindowLong(
+                    f.Handle, GWL_EXSTYLE);
+                SetWindowLong(f.Handle,
+                    GWL_EXSTYLE,
+                    ex | WS_EX_LAYERED);
+                _scaleForm = f;
+                // Present the first frame before
+                // showing, so the layered window
+                // never appears empty.
+                RenderScaleFrame(_animStart);
+                f.Show(owner);
+                StartAnimTimer();
+                return true;
+            }
+            catch
+            {
+                CloseScaleForm();
+                return false;
+            }
+        }
+
+        private void RenderScaleFrame(
+            Rectangle r)
+        {
+            if (_scaleForm == null ||
+                _scaleBmp == null ||
+                r.Width <= 0 || r.Height <= 0)
+            {
+                return;
+            }
+            using (var frame = new System
+                .Drawing.Bitmap(r.Width,
+                    r.Height,
+                    System.Drawing.Imaging
+                    .PixelFormat
+                    .Format32bppArgb))
+            {
+                using (var g = Graphics
+                    .FromImage(frame))
+                {
+                    g.InterpolationMode =
+                        System.Drawing.Drawing2D
+                        .InterpolationMode
+                        .HighQualityBicubic;
+                    g.DrawImage(_scaleBmp,
+                        0, 0, r.Width, r.Height);
+                }
+                IntPtr screenDc =
+                    GetDC(IntPtr.Zero);
+                IntPtr memDc =
+                    CreateCompatibleDC(screenDc);
+                IntPtr hBmp = frame.GetHbitmap(
+                    Color.FromArgb(0));
+                IntPtr old = SelectObject(
+                    memDc, hBmp);
+                try
+                {
+                    var size = new USize
+                    {
+                        cx = r.Width,
+                        cy = r.Height,
+                    };
+                    var pos = new UPoint
+                    {
+                        x = r.Left,
+                        y = r.Top,
+                    };
+                    var src = new UPoint
+                    {
+                        x = 0,
+                        y = 0,
+                    };
+                    var blend = new BlendFunc
+                    {
+                        BlendOp = 0,
+                        BlendFlags = 0,
+                        SourceConstantAlpha = 255,
+                        AlphaFormat = 1,
+                    };
+                    UpdateLayeredWindow(
+                        _scaleForm.Handle,
+                        screenDc, ref pos,
+                        ref size, memDc, ref src,
+                        0, ref blend, 2);
+                }
+                finally
+                {
+                    SelectObject(memDc, old);
+                    DeleteObject(hBmp);
+                    DeleteDC(memDc);
+                    ReleaseDC(IntPtr.Zero,
+                        screenDc);
+                }
+            }
+        }
+
+        private void CloseScaleForm()
+        {
+            if (_scaleForm != null)
+            {
+                try { _scaleForm.Close(); }
+                catch { /* already gone */ }
+                _scaleForm = null;
+            }
+            if (_scaleBmp != null)
+            {
+                _scaleBmp.Dispose();
+                _scaleBmp = null;
+            }
+        }
+
+        private void AnimTick(object sender,
+            EventArgs e)
+        {
+            double t = Math.Min(1.0,
+                (Environment.TickCount - _animT0) /
+                    160.0);
+            double ease = 1 - Math.Pow(1 - t, 3);
+            var bounds = new Rectangle(
+                Lerp(_animStart.Left,
+                    _animFinal.Left, ease),
+                Lerp(_animStart.Top,
+                    _animFinal.Top, ease),
+                Lerp(_animStart.Width,
+                    _animFinal.Width, ease),
+                Lerp(_animStart.Height,
+                    _animFinal.Height, ease));
+            if (_scaleForm != null)
+            {
+                RenderScaleFrame(bounds);
+                if (t >= 1.0)
+                {
+                    _animTimer.Stop();
+                    // Land: show the real window
+                    // FIRST and only retire the
+                    // picture once the real one
+                    // has painted — closing the
+                    // picture first left a beat
+                    // where neither was on
+                    // screen and the window
+                    // flashed transparent.
+                    var owner = _scaleForm.Owner;
+                    Bounds = _animFinal;
+                    System.Windows.Forms
+                        .PaintEventHandler land =
+                        null;
+                    land = (s2, e2) =>
+                    {
+                        Paint -= land;
+                        Opacity = 1;
+                        CloseScaleForm();
+                    };
+                    Paint += land;
+                    // This window carries real
+                    // caption styles underneath
+                    // (for snap/resize), and DWM
+                    // flashes the old default
+                    // frame for a beat when it is
+                    // first shown. Stay invisible
+                    // until the first paint, when
+                    // the custom title bar is
+                    // already drawn.
+                    Opacity = 0;
+                    Show(owner);
+                    Activate();
+                    // Fallback in case a paint
+                    // never arrives.
+                    var fallback =
+                        new System.Windows.Forms
+                        .Timer { Interval = 250 };
+                    fallback.Tick += (s2, e2) =>
+                    {
+                        fallback.Stop();
+                        fallback.Dispose();
+                        Paint -= land;
+                        Opacity = 1;
+                        CloseScaleForm();
+                    };
+                    fallback.Start();
+                }
+                return;
+            }
+            Bounds = bounds;
+            if (t >= 1.0)
+            {
+                _animTimer.Stop();
+                Bounds = _animFinal;
+            }
+        }
+
+        private static int Lerp(
+            int a, int b, double t)
+        {
+            return a + (int)((b - a) * t);
+        }
+
+        private static GraphicsPath RoundPath(
+            Rectangle rect, int radius)
+        {
+            var path = new GraphicsPath();
+            int d = radius * 2;
+            path.AddArc(rect.Left, rect.Top,
+                d, d, 180, 90);
+            path.AddArc(rect.Right - d, rect.Top,
+                d, d, 270, 90);
+            path.AddArc(rect.Right - d,
+                rect.Bottom - d, d, d, 0, 90);
+            path.AddArc(rect.Left,
+                rect.Bottom - d, d, d, 90, 90);
+            path.CloseFigure();
+            return path;
+        }
+
+        public static Size PresetSize(
+            string key)
+        {
+            switch (key)
+            {
+                case "small":
+                    return new Size(760, 540);
+                case "large":
+                    return new Size(1080, 760);
+                default:
+                    return new Size(880, 600);
+            }
+        }
+
+        private string SizeLabel(string key)
+        {
+            return Loc.T(key == "small" ? "小"
+                : key == "large" ? "大" : "中");
+        }
+
+        // Called by the host before showing.
+        public void SetOverlayStyle(
+            bool overlay, Rectangle hostBounds)
+        {
+            bool changed = _overlay != overlay;
+            _overlay = overlay;
+            _hostBounds = hostBounds;
+            if (changed && IsHandleCreated &&
+                !Visible)
+            {
+                // Caption styles differ per
+                // style (see CreateParams);
+                // rebuild the handle so the
+                // new set applies.
+                RecreateHandle();
+            }
+            if (_titleMax != null)
+            {
+                _titleMax.Visible = !overlay;
+            }
+            if (_sizeBtn != null)
+            {
+                _sizeBtn.Visible = overlay;
+                _sizeBtn.Text = SizeLabel(
+                    _settings.BookmarkSize);
+            }
+            if (overlay)
+            {
+                WindowState =
+                    FormWindowState.Normal;
+                Size = PresetSize(
+                    _settings.BookmarkSize);
+                Location = new Point(
+                    hostBounds.Left + Math.Max(0,
+                        (hostBounds.Width -
+                            Width) / 2),
+                    hostBounds.Top + Math.Max(0,
+                        (hostBounds.Height -
+                            Height) / 2));
+            }
+        }
+
+        private void CycleSize()
+        {
+            string next =
+                _settings.BookmarkSize == "small"
+                    ? "medium"
+                    : _settings.BookmarkSize ==
+                        "medium"
+                        ? "large" : "small";
+            _settings.BookmarkSize = next;
+            if (_saveSettings != null)
+            {
+                _saveSettings();
+            }
+            _sizeBtn.Text = SizeLabel(next);
+            Size = PresetSize(next);
+            if (_hostBounds.Width > 0)
+            {
+                Location = new Point(
+                    _hostBounds.Left + Math.Max(0,
+                        (_hostBounds.Width -
+                            Width) / 2),
+                    _hostBounds.Top + Math.Max(0,
+                        (_hostBounds.Height -
+                            Height) / 2));
+            }
+        }
+
+        private Button MakeHeaderButton(
+            string text, int x, int width)
+        {
+            var btn = new Button
+            {
+                Text = text,
+                Width = width,
+                Height = 26,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Field,
+                ForeColor = Color.White,
+                Location = new Point(x, 10),
+                Anchor = AnchorStyles.Top |
+                    AnchorStyles.Right,
+                TabStop = false,
+                Cursor = Cursors.Hand,
+            };
+            btn.FlatAppearance.BorderSize = 0;
+            return btn;
+        }
+
+        private void SaveViewSettings()
+        {
+            if (_saveSettings != null)
+            {
+                _saveSettings();
+            }
+            UpdateViewButtons();
+        }
+
+        private void SetGallery(bool gallery)
+        {
+            if (_settings.BookmarkGallery ==
+                gallery)
+            {
+                return;
+            }
+            _settings.BookmarkGallery = gallery;
+            SaveViewSettings();
+            RefreshItems();
+        }
+
+        private void UpdateViewButtons()
+        {
+            if (_detailBtn == null) return;
+            _detailBtn.BackColor =
+                _settings.BookmarkGallery
+                    ? Field : Theme.Accent;
+            _galleryBtn.BackColor =
+                _settings.BookmarkGallery
+                    ? Theme.Accent : Field;
+            _sortBtn.Text =
+                _settings.BookmarkSortAsc
+                    ? Loc.T("古い順") + " ↑"
+                    : Loc.T("新しい順") + " ↓";
+        }
+
+        public void RefreshAll()
+        {
+            RefreshFolders();
+            RefreshItems();
+            if (_deleteFolderBtn != null)
+            {
+                _deleteFolderBtn.Enabled =
+                    _selected != null;
+            }
+        }
+
+        // Cheap half of RefreshAll, done
+        // before the window shows so the
+        // folder list and headings are
+        // already painted; the item rows
+        // (and thumbnails) follow after.
+        public void RefreshFoldersOnly()
+        {
+            RefreshFolders();
+            if (_deleteFolderBtn != null)
+            {
+                _deleteFolderBtn.Enabled =
+                    _selected != null;
+            }
+        }
+
+        public void RefreshItemsOnly()
+        {
+            RefreshItems();
+        }
+
+        // Folder rows are kept and restyled
+        // in place when only the selection or
+        // the counts changed: clearing and
+        // rebuilding the list on every click
+        // made the folder names blink out for
+        // a frame.
+        private sealed class FolderRow
+        {
+            public string Folder;
+            public Panel Row;
+            public Label Name;
+            public Label Count;
+        }
+
+        private readonly List<FolderRow>
+            _folderRows = new List<FolderRow>();
+
+        private void RefreshFolders()
+        {
+            var wanted = new List<string>();
+            wanted.Add(null);
+            wanted.AddRange(_store.Folders);
+            bool same = wanted.Count ==
+                _folderRows.Count;
+            if (same)
+            {
+                for (int i = 0;
+                    i < wanted.Count; i++)
+                {
+                    if (_folderRows[i].Folder !=
+                        wanted[i])
+                    {
+                        same = false;
+                        break;
+                    }
+                }
+            }
+            if (!same)
+            {
+                _folderList.SuspendLayout();
+                _folderList.Controls.Clear();
+                _folderRows.Clear();
+                int y = 0;
+                foreach (var folder in wanted)
+                {
+                    AddFolderRow(folder, ref y);
+                }
+                _folderList.ResumeLayout();
+            }
+            foreach (var entry in _folderRows)
+            {
+                bool selected =
+                    _selected == entry.Folder;
+                entry.Row.BackColor = selected
+                    ? Field : Card;
+                entry.Name.BackColor =
+                    entry.Row.BackColor;
+                entry.Count.BackColor =
+                    entry.Row.BackColor;
+                entry.Name.ForeColor = selected
+                    ? Theme.Accent : Color.White;
+                entry.Count.Text = _store
+                    .CountIn(entry.Folder)
+                    .ToString();
+            }
+        }
+
+        private void AddFolderRow(
+            string folder, ref int y)
+        {
+            var row = new Panel
+            {
+                Location = new Point(0, y),
+                Size = new Size(184, 34),
+                BackColor = Card,
+                Cursor = Cursors.Hand,
+            };
+            var name = new Label
+            {
+                Text = folder ?? Loc.T("すべて"),
+                ForeColor = Color.White,
+                AutoSize = false,
+                Location = new Point(10, 8),
+                Size = new Size(128, 18),
+                BackColor = Card,
+                Cursor = Cursors.Hand,
+            };
+            var count = new Label
+            {
+                ForeColor = Muted,
+                AutoSize = false,
+                TextAlign =
+                    ContentAlignment.MiddleRight,
+                Location = new Point(140, 8),
+                Size = new Size(34, 18),
+                BackColor = Card,
+                Cursor = Cursors.Hand,
+            };
+            EventHandler pick = (s, e) =>
+            {
+                // Re-picking the open folder
+                // used to reload the list; the
+                // refresh button does that now.
+                if (_selected == folder) return;
+                _selected = folder;
+                RefreshAll();
+            };
+            row.Click += pick;
+            name.Click += pick;
+            count.Click += pick;
+            row.Controls.Add(name);
+            row.Controls.Add(count);
+            _folderList.Controls.Add(row);
+            _folderRows.Add(new FolderRow
+            {
+                Folder = folder,
+                Row = row,
+                Name = name,
+                Count = count,
+            });
+            y += 36;
+        }
+
+        private void RefreshItems()
+        {
+            _thumbGeneration++;
+            _items.SuspendLayout();
+            foreach (var img in _thumbs)
+            {
+                img.Dispose();
+            }
+            _thumbs.Clear();
+            _items.Controls.Clear();
+
+            string q = (_search.Text ?? "")
+                .Trim().ToLowerInvariant();
+            var shown = new List<BookmarkItem>();
+            foreach (var item in _store.Items)
+            {
+                if (_selected != null &&
+                    !item.Folders.Contains(
+                        _selected))
+                {
+                    continue;
+                }
+                if (q.Length > 0 &&
+                    (item.Text ?? "")
+                        .ToLowerInvariant()
+                        .IndexOf(q) < 0 &&
+                    (item.Author ?? "")
+                        .ToLowerInvariant()
+                        .IndexOf(q) < 0)
+                {
+                    continue;
+                }
+                // The gallery is for looking at
+                // media; text-only tweets have
+                // no tile to show.
+                if (_settings.BookmarkGallery &&
+                    !HasViewableMedia(item))
+                {
+                    continue;
+                }
+                shown.Add(item);
+            }
+            shown.Sort((a, b) => string.Compare(
+                a.Added ?? "", b.Added ?? "",
+                StringComparison.Ordinal));
+            if (!_settings.BookmarkSortAsc)
+            {
+                shown.Reverse();
+            }
+            _shownItems = shown;
+            // Detailed rows stack top-down;
+            // gallery tiles flow and wrap.
+            _items.FlowDirection =
+                _settings.BookmarkGallery
+                    ? FlowDirection.LeftToRight
+                    : FlowDirection.TopDown;
+            _items.WrapContents =
+                _settings.BookmarkGallery;
+
+            _header.Text =
+                (_selected ?? Loc.T("すべて")) +
+                "  " + string.Format(
+                    Loc.T("{0}件"), shown.Count);
+
+            if (shown.Count == 0)
+            {
+                _items.Controls.Add(new Label
+                {
+                    Text = Loc.T(
+                        "まだ何も保存されていません"),
+                    ForeColor = Muted,
+                    AutoSize = true,
+                    Margin = new Padding(12, 16, 0, 0),
+                    BackColor = Bg,
+                });
+                _items.ResumeLayout();
+                return;
+            }
+            foreach (var item in shown)
+            {
+                _items.Controls.Add(
+                    _settings.BookmarkGallery
+                        ? MakeItemTile(item)
+                        : MakeItemRow(item));
+            }
+            _items.ResumeLayout();
+        }
+
+        private Panel MakeItemRow(
+            BookmarkItem item)
+        {
+            var row = new Panel
+            {
+                Width = RowWidth(),
+                Height = 88,
+                Margin = new Padding(4, 2, 4, 2),
+                BackColor = Card,
+                Cursor = Cursors.Hand,
+            };
+
+            var thumb = new PictureBox
+            {
+                Location = new Point(8, 8),
+                Size = new Size(72, 72),
+                SizeMode =
+                    PictureBoxSizeMode.Zoom,
+                BackColor = Field,
+                Cursor = Cursors.Hand,
+            };
+            LoadThumb(thumb, item);
+            row.Controls.Add(thumb);
+
+            var author = new Label
+            {
+                Text = "@" + (item.Author ?? ""),
+                Font = new Font(Font,
+                    FontStyle.Bold),
+                ForeColor = Color.White,
+                AutoSize = true,
+                Location = new Point(92, 8),
+                BackColor = Card,
+                Cursor = Cursors.Hand,
+            };
+            row.Controls.Add(author);
+
+            string when = "";
+            DateTime added;
+            if (DateTime.TryParse(item.Added,
+                out added))
+            {
+                when = added.ToString(
+                    "yyyy/MM/dd HH:mm");
+            }
+            var date = new Label
+            {
+                Text = when,
+                ForeColor = Muted,
+                AutoSize = true,
+                Location = new Point(
+                    92 + author.Width + 10, 9),
+                BackColor = Card,
+                Cursor = Cursors.Hand,
+            };
+            row.Controls.Add(date);
+
+            var text = new Label
+            {
+                Text = item.Text ?? "",
+                ForeColor = Color.FromArgb(
+                    231, 233, 234),
+                AutoSize = false,
+                AutoEllipsis = true,
+                Location = new Point(92, 30),
+                Size = new Size(
+                    row.Width - 140, 36),
+                Anchor = AnchorStyles.Top |
+                    AnchorStyles.Left |
+                    AnchorStyles.Right,
+                BackColor = Card,
+                Cursor = Cursors.Hand,
+            };
+            row.Controls.Add(text);
+
+            var tags = new Label
+            {
+                Text = string.Join("  ",
+                    item.Folders.ToArray()) +
+                    (item.Media.Count > 0
+                        ? "   " +
+                          Loc.T("メディアあり")
+                        : ""),
+                ForeColor = Muted,
+                AutoSize = false,
+                AutoEllipsis = true,
+                Location = new Point(92, 68),
+                Size = new Size(
+                    row.Width - 140, 16),
+                Anchor = AnchorStyles.Top |
+                    AnchorStyles.Left |
+                    AnchorStyles.Right,
+                BackColor = Card,
+                Cursor = Cursors.Hand,
+            };
+            row.Controls.Add(tags);
+
+            var del = new Button
+            {
+                Text = "✕",
+                Width = 30,
+                Height = 30,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Card,
+                ForeColor = Muted,
+                Location = new Point(
+                    row.Width - 38, 6),
+                Anchor = AnchorStyles.Top |
+                    AnchorStyles.Right,
+                TabStop = false,
+                Cursor = Cursors.Hand,
+            };
+            del.FlatAppearance.BorderSize = 0;
+            del.Click += (s, e) =>
+            {
+                var gone = _store.RemoveItem(
+                    item.Id);
+                DeleteMediaFiles(gone);
+                NotifyChanged();
+            };
+            row.Controls.Add(del);
+
+            EventHandler open = (s, e) =>
+                OpenItem(item);
+            row.Click += open;
+            thumb.Click += open;
+            author.Click += open;
+            text.Click += open;
+            tags.Click += open;
+
+            row.ContextMenuStrip =
+                MakeItemMenu(item);
+            thumb.ContextMenuStrip =
+                row.ContextMenuStrip;
+            text.ContextMenuStrip =
+                row.ContextMenuStrip;
+            return row;
+        }
+
+// Clicking a saved tweet opens the
+        // in-window viewer or the original
+        // tweet, per the preference; the
+        // viewer needs viewable media, so
+        // without any it falls back to the
+        // tweet. The context menu always
+        // offers both.
+        private void OpenItem(BookmarkItem item)
+        {
+            if (_clickOpensViewer != null &&
+                _clickOpensViewer() &&
+                HasViewableMedia(item))
+            {
+                OpenViewer(item);
+            }
+            else
+            {
+                OpenTweetOf(item);
+            }
+        }
+
+        // Gallery tile: big thumbnail with the
+        // author under it.
+        private Panel MakeItemTile(
+            BookmarkItem item)
+        {
+            var tile = new Panel
+            {
+                Width = 168,
+                Height = 200,
+                Margin = new Padding(4),
+                BackColor = Card,
+                Cursor = Cursors.Hand,
+            };
+            var thumb = new PictureBox
+            {
+                Location = new Point(4, 4),
+                Size = new Size(160, 160),
+                SizeMode =
+                    PictureBoxSizeMode.Zoom,
+                BackColor = Field,
+                Cursor = Cursors.Hand,
+            };
+            LoadThumb(thumb, item);
+            tile.Controls.Add(thumb);
+            var author = new Label
+            {
+                Text = "@" + (item.Author ?? "") +
+                    (item.Media.Count > 1
+                        ? "  " + item.Media.Count
+                        : ""),
+                ForeColor = Color.White,
+                AutoSize = false,
+                AutoEllipsis = true,
+                Location = new Point(8, 168),
+                Size = new Size(152, 18),
+                BackColor = Card,
+                Cursor = Cursors.Hand,
+            };
+            tile.Controls.Add(author);
+            var del = new Button
+            {
+                Text = "✕",
+                Width = 26,
+                Height = 26,
+                FlatStyle = FlatStyle.Flat,
+                BackColor =
+                    Color.FromArgb(160, 0, 0, 0),
+                ForeColor = Color.White,
+                Location = new Point(138, 4),
+                TabStop = false,
+                Cursor = Cursors.Hand,
+            };
+            del.FlatAppearance.BorderSize = 0;
+            del.Click += (s, e) =>
+            {
+                var gone = _store.RemoveItem(
+                    item.Id);
+                DeleteMediaFiles(gone);
+                NotifyChanged();
+            };
+            tile.Controls.Add(del);
+            del.BringToFront();
+            EventHandler open = (s, e) =>
+                OpenItem(item);
+            tile.Click += open;
+            thumb.Click += open;
+            author.Click += open;
+            tile.ContextMenuStrip =
+                MakeItemMenu(item);
+            thumb.ContextMenuStrip =
+                tile.ContextMenuStrip;
+            return tile;
+        }
+
+        private ContextMenuStrip MakeItemMenu(
+            BookmarkItem item)
+        {
+            var menu = new ContextMenuStrip
+            {
+                BackColor = Card,
+                ForeColor = Color.White,
+                ShowImageMargin = false,
+            };
+            var open = new ToolStripMenuItem(
+                Loc.T("ツイートを開く"));
+            open.Click += (s, e) =>
+                OpenTweetOf(item);
+            menu.Items.Add(open);
+
+            if (HasViewableMedia(item))
+            {
+                var view = new ToolStripMenuItem(
+                    Loc.T("メディアを見る"));
+                view.Click += (s, e) =>
+                    OpenViewer(item);
+                menu.Items.Add(view);
+            }
+
+            if (item.Media.Count > 0)
+            {
+                var media = new ToolStripMenuItem(
+                    Loc.T("保存したメディアを開く"));
+                media.Click += (s, e) =>
+                    OpenSavedMedia(item);
+                menu.Items.Add(media);
+            }
+            else if (_saveMedia != null)
+            {
+                var save = new ToolStripMenuItem(
+                    Loc.T("メディアを保存"));
+                save.Click += (s, e) =>
+                    _saveMedia(item);
+                menu.Items.Add(save);
+            }
+
+            var organize = new ToolStripMenuItem(
+                Loc.T("フォルダ分け"));
+            foreach (var folder in
+                _store.Folders)
+            {
+                string name = folder;
+                var entry = new ToolStripMenuItem(
+                    name)
+                {
+                    Checked = item.Folders
+                        .Contains(name),
+                    CheckOnClick = false,
+                };
+                entry.Click += (s, e) =>
+                {
+                    bool on = !item.Folders
+                        .Contains(name);
+                    var after =
+                        _store.SetMembership(
+                            item.Id, item.Author,
+                            item.Text, item.Image,
+                            name, on);
+                    if (after == null)
+                    {
+                        DeleteMediaFiles(item);
+                    }
+                    NotifyChanged();
+                };
+                organize.DropDownItems.Add(entry);
+            }
+            if (_store.Folders.Count > 0)
+            {
+                menu.Items.Add(organize);
+            }
+
+            var delete = new ToolStripMenuItem(
+                Loc.T("削除"));
+            delete.Click += (s, e) =>
+            {
+                var gone = _store.RemoveItem(
+                    item.Id);
+                DeleteMediaFiles(gone);
+                NotifyChanged();
+            };
+            menu.Items.Add(delete);
+            return menu;
+        }
+
+        private void LoadThumb(
+            PictureBox thumb, BookmarkItem item)
+        {
+            // A saved image beats the remote
+            // thumbnail: it survives deletion.
+            // Decoding happens off the UI
+            // thread and downscaled — originals
+            // are multi-megapixel, and decoding
+            // every one synchronously made the
+            // window slow to open.
+            foreach (var rel in item.Media)
+            {
+                string path = Path.Combine(
+                    _stateDir, rel);
+                string ext = Path.GetExtension(
+                    path).ToLowerInvariant();
+                if ((ext == ".jpg" ||
+                     ext == ".jpeg" ||
+                     ext == ".png" ||
+                     ext == ".gif" ||
+                     ext == ".webp") &&
+                    File.Exists(path))
+                {
+                    int generation =
+                        _thumbGeneration;
+                    Task.Run(() =>
+                    {
+                        Bitmap bmp = null;
+                        try
+                        {
+                            using (var fs =
+                                File.OpenRead(path))
+                            using (var img =
+                                Image.FromStream(fs))
+                            {
+                                double scale =
+                                    Math.Min(1.0,
+                                        320.0 /
+                                        Math.Max(
+                                            img.Width,
+                                            img.Height));
+                                bmp = new Bitmap(
+                                    img,
+                                    Math.Max(1,
+                                        (int)(img.Width *
+                                            scale)),
+                                    Math.Max(1,
+                                        (int)(img.Height *
+                                            scale)));
+                            }
+                        }
+                        catch
+                        {
+                            if (bmp != null)
+                            {
+                                bmp.Dispose();
+                            }
+                            return;
+                        }
+                        try
+                        {
+                            BeginInvoke(new Action(
+                                () =>
+                            {
+                                if (IsDisposed ||
+                                    thumb.IsDisposed ||
+                                    generation !=
+                                        _thumbGeneration)
+                                {
+                                    bmp.Dispose();
+                                    return;
+                                }
+                                _thumbs.Add(bmp);
+                                thumb.Image = bmp;
+                            }));
+                        }
+                        catch
+                        {
+                            bmp.Dispose();
+                        }
+                    });
+                    return;
+                }
+            }
+            if (!string.IsNullOrEmpty(item.Image))
+            {
+                try
+                {
+                    thumb.LoadAsync(item.Image);
+                }
+                catch { /* placeholder stays */ }
+            }
+        }
+
+        private void OpenSavedMedia(
+            BookmarkItem item)
+        {
+            try
+            {
+                if (item.Media.Count == 1)
+                {
+                    Process.Start(Path.Combine(
+                        _stateDir, item.Media[0]));
+                }
+                else if (item.Media.Count > 1)
+                {
+                    Process.Start(Path.GetDirectoryName(
+                        Path.Combine(_stateDir,
+                            item.Media[0])));
+                }
+            }
+            catch { /* no handler for the file */ }
+        }
+
+        internal void DeleteMediaFiles(
+            BookmarkItem item)
+        {
+            if (item == null) return;
+            try
+            {
+                string dir = Path.Combine(
+                    _stateDir, "bookmarks-media",
+                    item.Id);
+                if (Directory.Exists(dir))
+                {
+                    Directory.Delete(dir, true);
+                }
+            }
+            catch { /* leftover files are inert */ }
+        }
+
+        private void NotifyChanged()
+        {
+            if (_changed != null) _changed();
+            RefreshAll();
+        }
+
+        private void NewFolder()
+        {
+            string name = Prompt(
+                Loc.T("新規フォルダ"),
+                Loc.T("フォルダ名"), "");
+            if (name == null) return;
+            if (_store.CreateFolder(name))
+            {
+                _selected = name.Trim();
+                NotifyChanged();
+            }
+        }
+
+        private void RenameFolder()
+        {
+            if (_selected == null) return;
+            string name = Prompt(
+                Loc.T("名前変更"),
+                Loc.T("フォルダ名"), _selected);
+            if (name == null) return;
+            if (_store.RenameFolder(
+                _selected, name))
+            {
+                _selected = name.Trim();
+                NotifyChanged();
+            }
+        }
+
+        private void DeleteFolder()
+        {
+            if (_selected == null) return;
+            if (!ConfirmDeleteFolder(_selected))
+            {
+                return;
+            }
+            var gone = _store.DeleteFolder(
+                _selected);
+            foreach (var item in gone)
+            {
+                DeleteMediaFiles(item);
+            }
+            _selected = null;
+            NotifyChanged();
+        }
+
+        // A one-line text prompt in the app's
+        // own dark style. Null when cancelled.
+        // --------------------------------------------------
+        // small dialogs, styled like the
+        // bookmarks/settings windows: dark
+        // custom title bar, rounded DWM frame
+        // --------------------------------------------------
+        private static void StyleDialogFrame(
+            Form form)
+        {
+            try
+            {
+                int dark = 1;
+                if (DwmSetWindowAttribute(
+                        form.Handle, 20, ref dark,
+                        sizeof(int)) != 0)
+                {
+                    DwmSetWindowAttribute(
+                        form.Handle, 19, ref dark,
+                        sizeof(int));
+                }
+                int round = 2; // DWMWCP_ROUND
+                DwmSetWindowAttribute(
+                    form.Handle, 33, ref round,
+                    sizeof(int));
+                int border = 0x0036332F;
+                DwmSetWindowAttribute(
+                    form.Handle, 34, ref border,
+                    sizeof(int));
+            }
+            catch { /* cosmetic */ }
+        }
+
+        private Panel MakeDialogTitleBar(
+            Form form, string title, Bitmap icon)
+        {
+            var bar = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = TitleBarHeight,
+                BackColor = Card,
+                Size = new Size(
+                    form.ClientSize.Width,
+                    TitleBarHeight),
+            };
+            if (icon != null)
+            {
+                bar.Controls.Add(new PictureBox
+                {
+                    Image = icon,
+                    SizeMode =
+                        PictureBoxSizeMode
+                            .StretchImage,
+                    Location = new Point(12, 9),
+                    Size = new Size(20, 20),
+                    BackColor =
+                        Card,
+                });
+            }
+            var label = new Label
+            {
+                Text = title,
+                ForeColor = Color.White,
+                AutoSize = true,
+                Location = new Point(
+                    icon != null ? 40 : 14, 11),
+                BackColor = Card,
+            };
+            bar.Controls.Add(label);
+            var close = new Button
+            {
+                Text = "✕",
+                Font = new Font(
+                    "Yu Gothic UI", 10f),
+                Dock = DockStyle.Right,
+                Width = 46,
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Card,
+                ForeColor = Color.White,
+                TabStop = false,
+                Cursor = Cursors.Hand,
+                DialogResult =
+                    DialogResult.Cancel,
+            };
+            close.FlatAppearance.BorderSize = 0;
+            close.FlatAppearance
+                .MouseOverBackColor =
+                    Color.FromArgb(232, 17, 35);
+            bar.Controls.Add(close);
+            MouseEventHandler drag = (s, e) =>
+            {
+                if (e.Button ==
+                    MouseButtons.Left)
+                {
+                    ReleaseCapture();
+                    SendMessage(form.Handle,
+                        0xA1, (IntPtr)2,
+                        IntPtr.Zero);
+                }
+            };
+            bar.MouseDown += drag;
+            label.MouseDown += drag;
+            return bar;
+        }
+
+        // Amber warning triangle with a "!",
+        // drawn like the folder glyph.
+        private static Bitmap WarningBitmap(
+            int size)
+        {
+            var bmp = new Bitmap(size, size);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.SmoothingMode =
+                    SmoothingMode.AntiAlias;
+                float w = size, h = size;
+                var tri = new[]
+                {
+                    new PointF(w * 0.50f,
+                        h * 0.08f),
+                    new PointF(w * 0.95f,
+                        h * 0.88f),
+                    new PointF(w * 0.05f,
+                        h * 0.88f),
+                };
+                using (var fill = new SolidBrush(
+                    Color.FromArgb(255, 184, 0)))
+                {
+                    g.FillPolygon(fill, tri);
+                }
+                using (var bar = new SolidBrush(
+                    Color.FromArgb(30, 30, 30)))
+                {
+                    g.FillRectangle(bar,
+                        w * 0.455f, h * 0.38f,
+                        w * 0.09f, h * 0.30f);
+                    g.FillEllipse(bar,
+                        w * 0.45f, h * 0.72f,
+                        w * 0.10f, h * 0.10f);
+                }
+            }
+            return bmp;
+        }
+
+        private bool ConfirmDeleteFolder(
+            string folder)
+        {
+            using (var form = new Form())
+            {
+                form.Text =
+                    Loc.T("フォルダを削除");
+                form.ClientSize =
+                    new Size(420, 200);
+                form.FormBorderStyle =
+                    FormBorderStyle.None;
+                form.StartPosition =
+                    FormStartPosition.CenterParent;
+                form.BackColor = Bg;
+                form.ForeColor = Color.White;
+                form.Font = Font;
+                form.ShowInTaskbar = false;
+                StyleDialogFrame(form);
+                form.Controls.Add(
+                    MakeDialogTitleBar(form,
+                        Loc.T("フォルダを削除"),
+                        WarningBitmap(40)));
+                form.Controls.Add(new PictureBox
+                {
+                    Image = WarningBitmap(80),
+                    SizeMode =
+                        PictureBoxSizeMode
+                            .StretchImage,
+                    Location = new Point(20, 62),
+                    Size = new Size(40, 40),
+                    BackColor =
+                        Bg,
+                });
+                form.Controls.Add(new Label
+                {
+                    Text = string.Format(Loc.T(
+                        "フォルダ「{0}」を" +
+                        "削除しますか？中のツイートが" +
+                        "他のフォルダに入っていない" +
+                        "場合は、保存したメディアごと" +
+                        "削除されます。"), folder),
+                    ForeColor = Color.White,
+                    AutoSize = false,
+                    Location = new Point(76, 56),
+                    Size = new Size(324, 72),
+                    BackColor =
+                        Bg,
+                });
+                var cancel = MakeActionButton(
+                    Loc.T("キャンセル"),
+                    228, 150, 84);
+                cancel.DialogResult =
+                    DialogResult.Cancel;
+                var delete = MakeActionButton(
+                    Loc.T("削除"), 320, 150, 84);
+                delete.BackColor =
+                    Color.FromArgb(200, 30, 40);
+                delete.DialogResult =
+                    DialogResult.Yes;
+                form.Controls.Add(cancel);
+                form.Controls.Add(delete);
+                // Enter/Esc both land on cancel:
+                // deleting takes a deliberate
+                // click.
+                form.AcceptButton = cancel;
+                form.CancelButton = cancel;
+                _dialogOpen = true;
+                try
+                {
+                    return form.ShowDialog(this) ==
+                        DialogResult.Yes;
+                }
+                finally
+                {
+                    _dialogOpen = false;
+                }
+            }
+        }
+
+        private string Prompt(
+            string title, string caption,
+            string initial)
+        {
+            using (var form = new Form())
+            {
+                form.Text = title;
+                form.ClientSize = new Size(340, 170);
+                form.FormBorderStyle =
+                    FormBorderStyle.None;
+                form.StartPosition =
+                    FormStartPosition.CenterParent;
+                form.BackColor = Bg;
+                form.ForeColor = Color.White;
+                form.Font = Font;
+                form.ShowInTaskbar = false;
+                StyleDialogFrame(form);
+                form.Controls.Add(
+                    MakeDialogTitleBar(form, title,
+                        BookmarkStore.FolderBitmap(
+                            Theme.Accent)));
+                var label = new Label
+                {
+                    Text = caption,
+                    AutoSize = true,
+                    Location = new Point(16, 52),
+                    BackColor = Bg,
+                };
+                var field = new Panel
+                {
+                    Location = new Point(16, 78),
+                    Size = new Size(308, 30),
+                    BackColor = Field,
+                };
+                var box = new TextBox
+                {
+                    Text = initial,
+                    ForeColor = Color.White,
+                    BackColor = Field,
+                    BorderStyle = BorderStyle.None,
+                    Font = new Font(
+                        "Yu Gothic UI", 10f),
+                    Location = new Point(8, 6),
+                    Size = new Size(292, 20),
+                };
+                field.Controls.Add(box);
+                var ok = MakeActionButton(
+                    "OK", 148, 124, 84);
+                ok.DialogResult = DialogResult.OK;
+                var cancel = MakeActionButton(
+                    Loc.T("キャンセル"),
+                    240, 124, 84);
+                cancel.DialogResult =
+                    DialogResult.Cancel;
+                form.Controls.Add(label);
+                form.Controls.Add(field);
+                form.Controls.Add(ok);
+                form.Controls.Add(cancel);
+                form.AcceptButton = ok;
+                form.CancelButton = cancel;
+                box.SelectAll();
+                _dialogOpen = true;
+                try
+                {
+                    return form.ShowDialog(this) ==
+                        DialogResult.OK
+                        ? box.Text : null;
+                }
+                finally
+                {
+                    _dialogOpen = false;
+                }
+            }
+        }
+
+        protected override void Dispose(
+            bool disposing)
+        {
+            if (disposing)
+            {
+                foreach (var img in _thumbs)
+                {
+                    img.Dispose();
+                }
+                _thumbs.Clear();
+            }
+            base.Dispose(disposing);
+        }
+    }
+}

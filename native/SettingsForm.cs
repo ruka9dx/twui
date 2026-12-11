@@ -299,6 +299,22 @@ namespace Twui
         private readonly List<Row> _rows = new List<Row>();
         private readonly CheckBox _enabledBox = new AccentCheckBox();
         private readonly TextBox _search = new TextBox();
+        private readonly ComboBox _presetBox =
+            new ComboBox();
+        private Button _presetDeleteBtn;
+        private string _presetDir;
+
+        // Where user presets live
+        // (cpt-presets.json), set by the host.
+        public string PresetDir
+        {
+            get { return _presetDir; }
+            set
+            {
+                _presetDir = value;
+                RefreshPresetList();
+            }
+        }
         // Plain panels on purpose: a double-buffered
         // scroll surface cannot reuse shifted pixels,
         // so every animation step repainted the whole
@@ -600,6 +616,8 @@ namespace Twui
 
         public SettingsForm(Dictionary<string, object> root)
         {
+            Load += (s, e) =>
+                Theme.DarkScrollbars(this);
             Text = Loc.T("Control Panel for Twitter 設定");
             try { Icon = GearIcon(); }
             catch { /* icon is cosmetic */ }
@@ -624,7 +642,7 @@ namespace Twui
             var top = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = 78,
+                Height = 114,
                 BackColor = Bg,
             };
             _enabledBox.Text =
@@ -649,6 +667,56 @@ namespace Twui
             var searchWrap = WrapField(_search, 320, 23, 3);
             searchWrap.Location = new Point(14, 40);
             top.Controls.Add(searchWrap);
+
+            // Preset row, between the search box
+            // and the first group: built-in
+            // presets (CPT defaults and the
+            // author's own) plus user presets
+            // saved from the current settings.
+            // Type a new name in the box and
+            // press save to create one.
+            var presetLabel = new Label
+            {
+                Text = Loc.T("プリセット"),
+                AutoSize = true,
+                ForeColor = Color.White,
+                Location = new Point(14, 80),
+                BackColor = Color.Transparent,
+            };
+            top.Controls.Add(presetLabel);
+            _presetBox.Location = new Point(84, 76);
+            _presetBox.Width = 200;
+            _presetBox.FlatStyle = FlatStyle.Flat;
+            _presetBox.BackColor = Field;
+            _presetBox.ForeColor = Color.White;
+            _presetBox.DropDownStyle =
+                ComboBoxStyle.DropDown;
+            top.Controls.Add(_presetBox);
+            var presetApplyBtn = MakeButton(
+                Loc.T("適用"), 70, true);
+            presetApplyBtn.Location =
+                new Point(292, 74);
+            presetApplyBtn.Click +=
+                (s, e) => ApplyPreset();
+            top.Controls.Add(presetApplyBtn);
+            var presetSaveBtn = MakeButton(
+                Loc.T("現在の設定を保存"), 118,
+                false);
+            presetSaveBtn.Location =
+                new Point(370, 74);
+            presetSaveBtn.Click +=
+                (s, e) => SavePreset();
+            top.Controls.Add(presetSaveBtn);
+            _presetDeleteBtn = MakeButton(
+                Loc.T("削除"), 70, false);
+            _presetDeleteBtn.Location =
+                new Point(496, 74);
+            _presetDeleteBtn.Click +=
+                (s, e) => DeletePreset();
+            top.Controls.Add(_presetDeleteBtn);
+            _presetBox.TextChanged += (s, e) =>
+                UpdatePresetButtons();
+            RefreshPresetList();
             Controls.Add(top);
             SendMessage(_search.Handle, 0x1501, IntPtr.Zero,
                         Loc.T("設定を検索"));
@@ -1513,6 +1581,237 @@ namespace Twui
         // Export in the official CPT envelope format, so
         // the file can also be imported by the browser
         // extension itself.
+        private const string DefaultPresetName =
+            "デフォルト";
+        private const string AuthorPresetName =
+            "@ruka9dx";
+
+        private Dictionary<string, object>
+            LoadUserPresets()
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(
+                        _presetDir))
+                {
+                    return new Dictionary<
+                        string, object>();
+                }
+                string path = Path.Combine(
+                    _presetDir, "cpt-presets.json");
+                if (!File.Exists(path))
+                {
+                    return new Dictionary<
+                        string, object>();
+                }
+                return new JavaScriptSerializer()
+                    .Deserialize<Dictionary<
+                        string, object>>(
+                        File.ReadAllText(path)) ??
+                    new Dictionary<string, object>();
+            }
+            catch
+            {
+                return new Dictionary<
+                    string, object>();
+            }
+        }
+
+        private void SaveUserPresets(
+            Dictionary<string, object> presets)
+        {
+            if (string.IsNullOrEmpty(_presetDir))
+            {
+                return;
+            }
+            Directory.CreateDirectory(_presetDir);
+            File.WriteAllText(
+                Path.Combine(_presetDir,
+                    "cpt-presets.json"),
+                PrettyJson(new JavaScriptSerializer()
+                    .Serialize(presets)),
+                new UTF8Encoding(false));
+        }
+
+        private void RefreshPresetList()
+        {
+            string current = _presetBox.Text;
+            _presetBox.Items.Clear();
+            _presetBox.Items.Add(Loc.T(
+                DefaultPresetName));
+            _presetBox.Items.Add(AuthorPresetName);
+            foreach (var name in
+                LoadUserPresets().Keys)
+            {
+                _presetBox.Items.Add(name);
+            }
+            _presetBox.Text =
+                string.IsNullOrEmpty(current)
+                    ? Loc.T(DefaultPresetName)
+                    : current;
+            UpdatePresetButtons();
+        }
+
+        private void UpdatePresetButtons()
+        {
+            if (_presetDeleteBtn == null) return;
+            string name = _presetBox.Text.Trim();
+            _presetDeleteBtn.Enabled =
+                name.Length > 0 &&
+                name != Loc.T(DefaultPresetName) &&
+                name != AuthorPresetName &&
+                LoadUserPresets()
+                    .ContainsKey(name);
+        }
+
+        private Dictionary<string, object>
+            DefaultSettings()
+        {
+            var settings =
+                new Dictionary<string, object>();
+            foreach (var row in _rows)
+            {
+                settings[row.Key] = row.Panel.Tag;
+            }
+            return settings;
+        }
+
+        private void ApplyPreset()
+        {
+            string name = _presetBox.Text.Trim();
+            var settings = DefaultSettings();
+            if (name == AuthorPresetName)
+            {
+                try
+                {
+                    var asm = typeof(SettingsForm)
+                        .Assembly;
+                    using (var stream = asm
+                        .GetManifestResourceStream(
+                            "cpt-preset-ruka9dx" +
+                            ".json"))
+                    using (var reader =
+                        new StreamReader(stream))
+                    {
+                        var preset =
+                            new JavaScriptSerializer()
+                            .Deserialize<Dictionary<
+                                string, object>>(
+                                reader.ReadToEnd());
+                        foreach (var kv in preset)
+                        {
+                            settings[kv.Key] =
+                                kv.Value;
+                        }
+                    }
+                }
+                catch { /* defaults stand */ }
+            }
+            else if (name !=
+                Loc.T(DefaultPresetName))
+            {
+                object presetObj;
+                if (!LoadUserPresets()
+                        .TryGetValue(name,
+                            out presetObj) ||
+                    !(presetObj is Dictionary<
+                        string, object> preset))
+                {
+                    MessageBox.Show(
+                        this,
+                        Loc.T("そのプリセットは" +
+                            "ありません。"),
+                        Loc.T("プリセット"),
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning);
+                    return;
+                }
+                foreach (var kv in preset)
+                {
+                    settings[kv.Key] = kv.Value;
+                }
+            }
+            ApplyImportedConfig(
+                new Dictionary<string, object>
+                {
+                    { "settings", settings },
+                    { "enabled", true },
+                });
+        }
+
+        private void SavePreset()
+        {
+            string name = _presetBox.Text.Trim();
+            if (name.Length == 0 ||
+                name == Loc.T(DefaultPresetName) ||
+                name == AuthorPresetName)
+            {
+                MessageBox.Show(
+                    this,
+                    Loc.T("プリセット名を入力" +
+                        "してください（組み込みの" +
+                        "名前は使えません）。"),
+                    Loc.T("プリセット"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
+            var settings =
+                new SortedDictionary<string, object>();
+            foreach (var row in _rows)
+            {
+                settings[row.Key] =
+                    ReadEditor(row);
+            }
+            var presets = LoadUserPresets();
+            presets[name] = settings;
+            try
+            {
+                SaveUserPresets(presets);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(
+                    this, ex.Message,
+                    Loc.T("プリセット"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
+            RefreshPresetList();
+            _presetBox.Text = name;
+        }
+
+        private void DeletePreset()
+        {
+            string name = _presetBox.Text.Trim();
+            var presets = LoadUserPresets();
+            if (!presets.ContainsKey(name))
+            {
+                return;
+            }
+            if (MessageBox.Show(
+                    this,
+                    string.Format(Loc.T(
+                        "プリセット「{0}」を" +
+                        "削除しますか？"), name),
+                    Loc.T("プリセット"),
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Question) !=
+                DialogResult.Yes)
+            {
+                return;
+            }
+            presets.Remove(name);
+            try
+            {
+                SaveUserPresets(presets);
+            }
+            catch { /* list refresh shows it */ }
+            _presetBox.Text = "";
+            RefreshPresetList();
+        }
+
         private void ExportSettings()
         {
             var settings =

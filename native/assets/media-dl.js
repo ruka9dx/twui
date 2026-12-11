@@ -21,12 +21,214 @@
   (document.head || document.documentElement)
     .appendChild(style);
 
+  // Tray + arrow, mirroring X's share icon
+  // (same tray, arrow pointing down into it).
   var ICON =
-    '<svg viewBox="0 0 24 24" width="18" ' +
-    'height="18" fill="currentColor" ' +
-    'aria-hidden="true">' +
-    '<path d="M19 9h-4V3H9v6H5l7 7 7-7z' +
-    'M5 18v2h14v-2H5z"/></svg>';
+    '<svg viewBox="0 0 24 24" ' +
+    'fill="currentColor" aria-hidden="true">' +
+    '<path d="M11 2h2v8.59l3.3-3.3 1.41 1.41' +
+    'L12 14.41 6.29 8.7 7.7 7.29 11 10.59V2z' +
+    'M21 15l-.02 3.51c0 1.38-1.12 2.49-2.5' +
+    ' 2.49h-13C4.12 21 3 19.88 3 18.5V15h2' +
+    'v3.5c0 .28.22.5.5.5h13c.28 0 .5-.22' +
+    '.5-.5V15h2z"/></svg>';
+
+  // The bookmark/share pair lives in its
+  // own cluster at the right end of the
+  // action bar. Our buttons join that
+  // cluster (cloned from the share
+  // button's wrapper) so the pitch matches
+  // X's own; appended to the bar itself
+  // they were squeezed by its
+  // space-between layout.
+  function actionCluster(group) {
+    var bm = group.querySelector(
+      '[data-testid="bookmark"]');
+    if (!bm) return null;
+    var node = bm;
+    while (node.parentElement &&
+        node.parentElement !== group) {
+      node = node.parentElement;
+    }
+    // node is the group child holding the
+    // bookmark; the cluster is the element
+    // whose children are the bookmark and
+    // share wrappers.
+    var wrap = bm;
+    while (wrap.parentElement &&
+        wrap.parentElement !== node) {
+      wrap = wrap.parentElement;
+    }
+    if (wrap === node) return null;
+    // The cluster must hold a second
+    // action (share) beside the bookmark.
+    if (node.children.length < 2) {
+      return null;
+    }
+    return node;
+  }
+
+
+  // Nudge our button so its centre sits
+  // one native pitch (bookmark -> share)
+  // to the right of the previous button.
+  function svgCenter(el) {
+    var svg = el.querySelector('svg') || el;
+    var r = svg.getBoundingClientRect();
+    return r.left + r.width / 2;
+  }
+
+  function nativePair(group) {
+    var cluster = actionCluster(group);
+    var host = cluster || group;
+    var native = [];
+    for (var i = 0;
+        i < host.children.length; i++) {
+      var kid = host.children[i];
+      if (kid.classList &&
+          (kid.classList.contains(
+              'twui-dl-btn') ||
+           kid.classList.contains(
+              'twui-bm-btn'))) {
+        continue;
+      }
+      if (kid.querySelector('svg')) {
+        native.push(kid);
+      }
+    }
+    // Prefer the bookmark wrapper and the
+    // native action right after it (share);
+    // on the tweet detail page other
+    // elements can trail the bar.
+    for (var j = 0; j + 1 < native.length;
+        j++) {
+      if (native[j].querySelector(
+          '[data-testid="bookmark"]')) {
+        return [native[j], native[j + 1]];
+      }
+    }
+    return native.length >= 2
+      ? [native[native.length - 2],
+         native[native.length - 1]]
+      : null;
+  }
+
+  function alignPitch(group, btn, prev) {
+    // A few attempts: on the tweet detail
+    // page the bar is still settling when
+    // the button lands, and a measurement
+    // taken then is rejected by the sanity
+    // bounds below.
+    [0, 300, 1000].forEach(function (wait) {
+      setTimeout(function () {
+        alignPitchOnce(group, btn, prev);
+      }, wait);
+    });
+  }
+
+  function alignPitchOnce(group, btn, prev) {
+    requestAnimationFrame(function () {
+      try {
+        var pair = nativePair(group);
+        if (!pair || !prev) return;
+        var pitch = svgCenter(pair[1]) -
+          svgCenter(pair[0]);
+        // Sanity bounds: measuring a tweet
+        // mid-recycle or off-screen gives
+        // nonsense rects, and an unbounded
+        // margin wrecks the whole bar.
+        if (pitch < 20 || pitch > 160) {
+          return;
+        }
+        // On the tweet detail page the
+        // bookmark carries a count, so the
+        // bookmark -> share pitch is far
+        // wider than the cluster pitch we
+        // want to match.
+        if (pitch > 56) pitch = 44;
+        var desired = svgCenter(prev) + pitch;
+        var delta = desired - svgCenter(btn);
+        if (delta < -20 || delta > 40) return;
+        var cur = parseFloat(
+          getComputedStyle(btn).marginLeft) || 0;
+        var next = cur + delta;
+        if (next < 0) next = 0;
+        if (next > 24) next = 24;
+        btn.style.marginLeft = next + 'px';
+      } catch (e) {}
+    });
+  }
+
+  function makeButton(group, className,
+      title, icon) {
+    var cluster = actionCluster(group);
+    var host = cluster || group;
+    var kids = host.children;
+    for (var i = kids.length - 1; i >= 0; i--) {
+      var kid = kids[i];
+      if (kid.classList &&
+          (kid.classList.contains(
+              'twui-dl-btn') ||
+           kid.classList.contains(
+              'twui-bm-btn'))) {
+        continue;
+      }
+      var svg = kid.querySelector('svg');
+      if (!svg) continue;
+      var clone = kid.cloneNode(true);
+      var tagged = clone.querySelectorAll(
+        '[data-testid]');
+      for (var j = 0; j < tagged.length; j++) {
+        tagged[j].removeAttribute(
+          'data-testid');
+      }
+      clone.removeAttribute('data-testid');
+      var labelled = clone.querySelectorAll(
+        '[aria-label]');
+      for (var k = 0; k < labelled.length; k++) {
+        labelled[k].removeAttribute(
+          'aria-label');
+      }
+      clone.removeAttribute('aria-label');
+      var cloneSvg = clone.querySelector('svg');
+      var holder = document.createElement(
+        'div');
+      holder.innerHTML = icon;
+      var newSvg = holder.firstChild;
+      newSvg.setAttribute('class',
+        svg.getAttribute('class') || '');
+      cloneSvg.parentNode.replaceChild(
+        newSvg, cloneSvg);
+      clone.classList.add(className);
+      clone.setAttribute('title', title);
+      clone.__twuiHost = host;
+      return clone;
+    }
+    var btn = document.createElement('div');
+    btn.setAttribute('role', 'button');
+    btn.setAttribute('title', title);
+    btn.className = className;
+    btn.innerHTML = icon;
+    btn.style.cssText =
+      'display:flex;align-items:center;' +
+      'justify-content:center;min-width:34px;' +
+      'height:20px;align-self:center;' +
+      'border-radius:9999px;' +
+      'cursor:pointer;flex-shrink:0;';
+    btn.__twuiHost = host;
+    return btn;
+  }
+
+  // The button is cloned from X's share
+  // button, whose inner elements carry
+  // their own colour classes.
+  function paintBtn(btn, color) {
+    btn.style.color = color;
+    var inner = btn.querySelectorAll('*');
+    for (var i = 0; i < inner.length; i++) {
+      inner[i].style.color = color;
+    }
+  }
 
   function tweetIdOf(article) {
     var links = article.querySelectorAll(
@@ -133,26 +335,16 @@
       '[data-testid="tweetPhoto"]');
     if (!hasMedia) return;
     article.setAttribute('data-twui-dl', '1');
-    var btn = document.createElement('div');
-    btn.setAttribute('role', 'button');
-    btn.setAttribute('title',
-      'メディアをダウンロード');
-    btn.className = 'twui-dl-btn';
-    btn.innerHTML = ICON;
-    btn.style.cssText =
-      'display:flex;align-items:center;' +
-      'justify-content:center;min-width:34px;' +
-      'height:20px;align-self:center;' +
-      'border-radius:9999px;' +
-      'cursor:pointer;flex-shrink:0;';
+    var btn = makeButton(group, 'twui-dl-btn',
+      'メディアをダウンロード', ICON);
     // Capture phase + stopPropagation: an article
     // click would otherwise navigate to the tweet.
     btn.addEventListener('click', function (ev) {
       ev.preventDefault();
       ev.stopPropagation();
-      btn.style.color = 'rgb(29,155,240)';
+      paintBtn(btn, 'rgb(29,155,240)');
       setTimeout(function () {
-        btn.style.color = '';
+        paintBtn(btn, 'rgb(113,118,123)');
       }, 1200);
       // Post at once: the host resolves the media
       // (sniffer cache, then its own syndication
@@ -181,7 +373,10 @@
           }));
       } catch (e) {}
     }, true);
-    group.appendChild(btn);
+    (btn.__twuiHost || group)
+      .appendChild(btn);
+    var pair = nativePair(group);
+    if (pair) alignPitch(group, btn, pair[1]);
   }
 
   function scan() {

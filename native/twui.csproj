@@ -10,11 +10,12 @@
     <RootNamespace>Twui</RootNamespace>
     <ApplicationIcon Condition="Exists('..\twui.ico')">..\twui.ico</ApplicationIcon>
     <LangVersion>7.3</LangVersion>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
     <AssemblyTitle>twui</AssemblyTitle>
     <AssemblyProduct>twui</AssemblyProduct>
-    <AssemblyVersion>0.9.37.0</AssemblyVersion>
-    <FileVersion>0.9.37.0</FileVersion>
+    <AssemblyVersion>0.9.38.0</AssemblyVersion>
+    <FileVersion>0.9.38.0</FileVersion>
   </PropertyGroup>
 
   <ItemGroup>
@@ -36,12 +37,14 @@
     <EmbeddedResource Include="assets\clean.js" LogicalName="clean.js" />
     <EmbeddedResource Include="assets\extra.js" LogicalName="extra.js" />
     <EmbeddedResource Include="assets\media-dl.js" LogicalName="media-dl.js" />
+    <EmbeddedResource Include="assets\bookmarks.js" LogicalName="bookmarks.js" />
     <EmbeddedResource Include="assets\viewer.js" LogicalName="viewer.js" />
     <EmbeddedResource Include="assets\media-sniff.js" LogicalName="media-sniff.js" />
     <EmbeddedResource Include="assets\accent.js" LogicalName="accent.js" />
     <EmbeddedResource Include="..\twui-icon.png" LogicalName="twui-icon.png" />
     <EmbeddedResource Include="assets\wordmark.png" LogicalName="wordmark.png" />
     <EmbeddedResource Include="assets\settings-meta.json" LogicalName="settings-meta.json" />
+    <EmbeddedResource Include="assets\cpt-preset-ruka9dx.json" LogicalName="cpt-preset-ruka9dx.json" />
   </ItemGroup>
 
 </Project>

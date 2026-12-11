@@ -42,6 +42,8 @@ namespace Twui
 
         public AboutForm()
         {
+            Load += (s, e) =>
+                Theme.DarkScrollbars(this);
             Text = Loc.T("バージョン情報");
             ClientSize = new Size(440, 322);
             StartPosition =
