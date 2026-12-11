@@ -741,8 +741,15 @@ namespace Twui
                         using (var small =
                             new Bitmap(src, 64, 64))
                         {
-                            Icon = Icon.FromHandle(
-                                small.GetHicon());
+                            // Clone: FromHandle does
+                            // not own the handle, and
+                            // the bitmap going out of
+                            // scope took the icon
+                            // with it.
+                            Icon = (Icon)Icon
+                                .FromHandle(
+                                    small.GetHicon())
+                                .Clone();
                         }
                     }
                 }
