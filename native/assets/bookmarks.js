@@ -185,6 +185,10 @@
     // the icon.
     var color = on ? accent
       : 'rgb(113,118,123)';
+    var paintKey = (id || '') + '|' +
+      (on ? '1' : '0') + '|' + accent;
+    if (btn.__twuiPaintKey === paintKey) return;
+    btn.__twuiPaintKey = paintKey;
     btn.style.color = color;
     btn.style.display = '';
     btn.style.opacity = '';
@@ -589,45 +593,90 @@
     paintButton(btn, article);
   }
 
+  function scanArticle(article) {
+    try {
+      var group = article.querySelector(
+        '[role="group"]');
+      if (group) {
+        // Keep the folder button next to the download
+        // button when either one is added later.
+        var dl = group.querySelector('.twui-dl-btn');
+        var bm = group.querySelector('.twui-bm-btn');
+        if (dl && bm &&
+            dl.nextSibling !== bm &&
+            dl.parentNode) {
+          dl.parentNode.insertBefore(bm,
+            dl.nextSibling);
+          bm.style.marginLeft = '';
+          alignPitch(group, bm, dl);
+        }
+      }
+      addButton(article);
+    } catch (e) {}
+  }
+
   function scan() {
     if (!state().enabled) return;
     var arts = document.querySelectorAll(
-      'article[data-testid="tweet"]');
+      articleSelector);
     for (var i = 0; i < arts.length; i++) {
-      try {
-        var group = arts[i].querySelector(
-          '[role="group"]');
-        if (group) {
-          // Keep the folder button glued to
-          // the right of the download button
-          // even when the download script
-          // added its button after ours.
-          var dl = group.querySelector(
-            '.twui-dl-btn');
-          var bm = group.querySelector(
-            '.twui-bm-btn');
-          if (dl && bm &&
-              dl.nextSibling !== bm &&
-              dl.parentNode) {
-            dl.parentNode.insertBefore(bm,
-              dl.nextSibling);
-            bm.style.marginLeft = '';
-            alignPitch(group, bm, dl);
-          }
-        }
-        addButton(arts[i]);
-      } catch (e) {}
+      scanArticle(arts[i]);
     }
   }
 
-  var queued = false;
-  function queueScan() {
-    if (queued) return;
-    queued = true;
-    setTimeout(function () {
-      queued = false;
-      scan();
-    }, 250);
+  var pendingArticles = new Set();
+  var scanQueued = false;
+  var articleSelector = 'article[data-testid="tweet"]';
+
+  function queueNode(node) {
+    if (!node ||
+        (node.nodeType !== 1 && node.nodeType !== 11)) {
+      return;
+    }
+    var article = node.nodeType === 1 &&
+      node.matches &&
+      node.matches(articleSelector)
+      ? node
+      : node.nodeType === 1 && node.closest
+        ? node.closest(articleSelector)
+        : null;
+    if (article) {
+      pendingArticles.add(article);
+      return;
+    }
+    if (!node.querySelectorAll) return;
+    var nested = node.querySelectorAll(articleSelector);
+    for (var i = 0; i < nested.length; i++) {
+      pendingArticles.add(nested[i]);
+    }
+  }
+
+  function flushPending() {
+    scanQueued = false;
+    if (!state().enabled) {
+      pendingArticles.clear();
+      return;
+    }
+    pendingArticles.forEach(function (article) {
+      if (!document.documentElement.contains(article)) {
+        return;
+      }
+      scanArticle(article);
+    });
+    pendingArticles.clear();
+  }
+
+  function queueScan(records) {
+    for (var i = 0; i < records.length; i++) {
+      var record = records[i];
+      queueNode(record.target);
+      for (var j = 0; j < record.addedNodes.length; j++) {
+        queueNode(record.addedNodes[j]);
+      }
+    }
+    if (scanQueued) return;
+    scanQueued = true;
+    setTimeout(flushPending, 100);
   }
 
   // The host calls this after pushing a new
@@ -652,8 +701,7 @@
   scan();
   new MutationObserver(queueScan).observe(
     document, { childList: true, subtree: true });
-  // Self-healing: if a button ever goes
-  // missing (React re-render races), the
-  // next tick puts it back.
-  setInterval(scan, 1000);
+  // A slower full scan is a fallback for
+  // tweet nodes recycled without child changes.
+  setInterval(scan, 3000);
 })();

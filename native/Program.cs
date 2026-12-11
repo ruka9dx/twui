@@ -1744,16 +1744,18 @@ namespace Twui
                         }
                     };
             }
-            // Rows and text are built before
-            // showing; only the thumbnails
-            // load afterwards (async), so the
-            // window opens complete and fast.
-            _bookmarksForm.RefreshAll();
+            bool opening = !_bookmarksForm.Visible;
+            if (opening)
+            {
+                // Build the list only when opening.
+                // Bookmark changes refresh it while visible.
+                _bookmarksForm.RefreshAll();
+            }
             bool overlay = _appSettings
                 .BookmarkStyle == "overlay";
             _bookmarksForm.SetOverlayStyle(
                 overlay, Bounds);
-            if (!_bookmarksForm.Visible)
+            if (opening)
             {
                 if (!overlay)
                 {

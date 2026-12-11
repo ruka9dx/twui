@@ -326,6 +326,7 @@ namespace Twui
         // the animation eases toward (-1 = idle).
         private int _wheelTarget = -1;
         private readonly Timer _wheelTimer = new Timer();
+        private readonly Timer _filterTimer = new Timer();
         private Dictionary<string, object> _config =
             new Dictionary<string, object>();
         // Imported settings that have no editor row
@@ -663,7 +664,22 @@ namespace Twui
             _search.BackColor = Field;
             _search.ForeColor = Color.White;
             _search.BorderStyle = BorderStyle.None;
-            _search.TextChanged += (s, e) => ApplyFilter();
+            _filterTimer.Interval = 120;
+            _filterTimer.Tick += (s, e) =>
+            {
+                _filterTimer.Stop();
+                ApplyFilter();
+            };
+            FormClosed += (s, e) =>
+            {
+                _filterTimer.Stop();
+                _filterTimer.Dispose();
+            };
+            _search.TextChanged += (s, e) =>
+            {
+                _filterTimer.Stop();
+                _filterTimer.Start();
+            };
             var searchWrap = WrapField(_search, 320, 23, 3);
             searchWrap.Location = new Point(14, 40);
             top.Controls.Add(searchWrap);
@@ -784,7 +800,7 @@ namespace Twui
                     _wheelTimer.Stop();
                     return;
                 }
-                int step = (int)(diff * 0.30);
+                int step = (int)(diff * 0.45);
                 step = Math.Max(
                     -48, Math.Min(48, step));
                 if (step == 0)
@@ -1311,6 +1327,7 @@ namespace Twui
             {
                 _search.Text = "";
             }
+            _filterTimer.Stop();
             var stored = StoredSettings();
             _enabledBox.Checked = CurrentEnabled();
             foreach (var row in _rows)

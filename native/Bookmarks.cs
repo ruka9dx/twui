@@ -13,11 +13,14 @@
 // viewable after the original is deleted.
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
+using System.Net.Http;
 using System.Runtime.InteropServices;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
@@ -407,11 +410,48 @@ namespace Twui
         private readonly Button _galleryBtn;
         private readonly Button _sortBtn;
         private readonly TextBox _search;
-        private readonly FlowLayoutPanel _items;
+        private readonly BookmarkItemsView _items;
         private string _selected; // null = all
         private int _thumbGeneration;
-        private readonly List<Image> _thumbs =
-            new List<Image>();
+        private CancellationTokenSource _thumbCancellation =
+            new CancellationTokenSource();
+        private readonly SemaphoreSlim _thumbDecodeSlots =
+            new SemaphoreSlim(1);
+        private static readonly HttpClient ThumbnailHttp =
+            new HttpClient
+            {
+                Timeout = TimeSpan.FromSeconds(15),
+            };
+        static BookmarksForm()
+        {
+            ThumbnailHttp.DefaultRequestHeaders.UserAgent
+                .ParseAdd("Mozilla/5.0");
+            ThumbnailHttp.DefaultRequestHeaders.Referrer =
+                new Uri("https://x.com/");
+        }
+        private readonly System.Windows.Forms.Timer
+            _thumbLoadTimer = new System.Windows.Forms.Timer();
+        private bool _thumbLoadInProgress;
+        private readonly System.Windows.Forms.Timer
+            _searchTimer = new System.Windows.Forms.Timer();
+        private readonly HashSet<BookmarkItem> _thumbStarted =
+            new HashSet<BookmarkItem>();
+        private readonly HashSet<BookmarkItem> _thumbFailed =
+            new HashSet<BookmarkItem>();
+        private readonly Dictionary<BookmarkItem, Image>
+            _thumbImages =
+                new Dictionary<BookmarkItem, Image>();
+        private readonly Dictionary<BookmarkItem, string>
+            _thumbImageSources =
+                new Dictionary<BookmarkItem, string>();
+        private readonly Queue<KeyValuePair<BookmarkItem, Image>>
+            _thumbImageOrder =
+                new Queue<KeyValuePair<BookmarkItem, Image>>();
+        private const int MaxCachedThumbnails = 48;
+        private BookmarkItem _activeThumbItem;
+        private readonly ContextMenuStrip _itemMenu =
+            new ContextMenuStrip();
+        private BookmarkItem _contextItem;
 
         // Custom title bar, matching the
         // settings window (dark, rounded
@@ -622,6 +662,36 @@ namespace Twui
             _saveSettings = saveSettings;
             Load += (s, e) =>
                 Theme.DarkScrollbars(this);
+            Shown += (s, e) =>
+            {
+                LoadVisibleThumbs();
+            };
+            FormClosed += (s, e) =>
+            {
+                _searchTimer.Stop();
+                _searchTimer.Dispose();
+                _thumbLoadTimer.Stop();
+                _thumbLoadTimer.Dispose();
+                _itemMenu.Dispose();
+                _thumbGeneration++;
+                _thumbLoadInProgress = false;
+                _thumbCancellation.Cancel();
+                foreach (var image in _thumbImages.Values)
+                {
+                    image.Dispose();
+                }
+                _thumbImages.Clear();
+                _thumbImageSources.Clear();
+                _thumbImageOrder.Clear();
+                _thumbFailed.Clear();
+            };
+            _thumbLoadTimer.Interval = 500;
+            _thumbLoadTimer.Tick += (s, e) =>
+                LoadNextVisibleThumb();
+            _itemMenu.BackColor = Card;
+            _itemMenu.ForeColor = Color.White;
+            _itemMenu.ShowImageMargin = false;
+            _itemMenu.Opening += OnItemMenuOpening;
 
             Text = Loc.T("ブックマーク");
             // Looks borderless with a custom
@@ -984,11 +1054,25 @@ namespace Twui
                     AnchorStyles.Left |
                     AnchorStyles.Right,
             };
-            _search.TextChanged +=
-                (s, e) => RefreshItems();
+            _searchTimer.Interval = 160;
+            _searchTimer.Tick += (s, e) =>
+            {
+                _searchTimer.Stop();
+                RefreshItems();
+            };
+            _search.TextChanged += (s, e) =>
+            {
+                _searchTimer.Stop();
+                _searchTimer.Start();
+            };
             searchField.Controls.Add(_search);
             right.Controls.Add(searchField);
-            _items = new FlowLayoutPanel
+            _items = new BookmarkItemsView(
+                GetThumbImage,
+                OpenItem,
+                DeleteItem,
+                ShowItemMenu,
+                Bg, Card, Field, Font)
             {
                 Location = new Point(8, 82),
                 Size = new Size(640, 500),
@@ -996,24 +1080,9 @@ namespace Twui
                     AnchorStyles.Bottom |
                     AnchorStyles.Left |
                     AnchorStyles.Right,
-                AutoScroll = true,
-                FlowDirection =
-                    FlowDirection.TopDown,
-                WrapContents = false,
-                BackColor = Bg,
             };
-            _items.Resize += (s, e) =>
-            {
-                if (_settings.BookmarkGallery)
-                {
-                    return;
-                }
-                foreach (Control row in
-                    _items.Controls)
-                {
-                    row.Width = RowWidth();
-                }
-            };
+            _items.ViewportChanged += (s, e) =>
+                LoadVisibleThumbs();
             right.Controls.Add(_items);
             DarkScrollBar(_items);
             Controls.Add(right);
@@ -1023,11 +1092,8 @@ namespace Twui
             Controls.Add(_titleBar);
 
             BuildViewer();
-            // The host refreshes after showing
-            // the window; building every row
-            // (and decoding thumbnails) here
-            // made opening slower as bookmarks
-            // piled up.
+            // The list paints only visible items;
+            // touch drags scroll the same viewport.
             _touchScroll = new TouchScrollFilter(
                 this, _items, _folderList);
             Application.AddMessageFilter(
@@ -1265,12 +1331,6 @@ namespace Twui
                 FormWindowState.Maximized
                 ? FormWindowState.Normal
                 : FormWindowState.Maximized;
-        }
-
-        private int RowWidth()
-        {
-            int w = _items.ClientSize.Width - 24;
-            return w < 320 ? 320 : w;
         }
 
         private Button MakeActionButton(
@@ -2205,6 +2265,28 @@ namespace Twui
                 }
                 _folderList.ResumeLayout();
             }
+            var counts = new Dictionary<string, int>(
+                StringComparer.Ordinal);
+            foreach (var folder in _store.Folders)
+            {
+                counts[folder] = 0;
+            }
+            var seenFolders = new HashSet<string>(
+                StringComparer.Ordinal);
+            foreach (var item in _store.Items)
+            {
+                seenFolders.Clear();
+                foreach (var folder in item.Folders)
+                {
+                    int count;
+                    if (folder != null &&
+                        seenFolders.Add(folder) &&
+                        counts.TryGetValue(folder, out count))
+                    {
+                        counts[folder] = count + 1;
+                    }
+                }
+            }
             foreach (var entry in _folderRows)
             {
                 bool selected =
@@ -2217,9 +2299,12 @@ namespace Twui
                     entry.Row.BackColor;
                 entry.Name.ForeColor = selected
                     ? Theme.Accent : Color.White;
-                entry.Count.Text = _store
-                    .CountIn(entry.Folder)
-                    .ToString();
+                int count;
+                entry.Count.Text = entry.Folder == null
+                    ? _store.Items.Count.ToString()
+                    : (counts.TryGetValue(
+                        entry.Folder, out count)
+                        ? count : 0).ToString();
             }
         }
 
@@ -2281,17 +2366,10 @@ namespace Twui
 
         private void RefreshItems()
         {
-            _thumbGeneration++;
-            _items.SuspendLayout();
-            foreach (var img in _thumbs)
-            {
-                img.Dispose();
-            }
-            _thumbs.Clear();
-            _items.Controls.Clear();
+            _searchTimer.Stop();
+            PruneThumbnailCache();
 
-            string q = (_search.Text ?? "")
-                .Trim().ToLowerInvariant();
+            string q = (_search.Text ?? "").Trim();
             var shown = new List<BookmarkItem>();
             foreach (var item in _store.Items)
             {
@@ -2303,11 +2381,11 @@ namespace Twui
                 }
                 if (q.Length > 0 &&
                     (item.Text ?? "")
-                        .ToLowerInvariant()
-                        .IndexOf(q) < 0 &&
+                        .IndexOf(q,
+                            StringComparison.OrdinalIgnoreCase) < 0 &&
                     (item.Author ?? "")
-                        .ToLowerInvariant()
-                        .IndexOf(q) < 0)
+                        .IndexOf(q,
+                            StringComparison.OrdinalIgnoreCase) < 0)
                 {
                     continue;
                 }
@@ -2328,182 +2406,26 @@ namespace Twui
             {
                 shown.Reverse();
             }
+            foreach (var item in shown)
+            {
+                if (_thumbFailed.Remove(item))
+                {
+                    _thumbStarted.Remove(item);
+                }
+            }
+            if (_activeThumbItem != null &&
+                !shown.Contains(_activeThumbItem))
+            {
+                CancelActiveThumbLoad();
+            }
             _shownItems = shown;
-            // Detailed rows stack top-down;
-            // gallery tiles flow and wrap.
-            _items.FlowDirection =
-                _settings.BookmarkGallery
-                    ? FlowDirection.LeftToRight
-                    : FlowDirection.TopDown;
-            _items.WrapContents =
-                _settings.BookmarkGallery;
-
             _header.Text =
                 (_selected ?? Loc.T("すべて")) +
                 "  " + string.Format(
                     Loc.T("{0}件"), shown.Count);
-
-            if (shown.Count == 0)
-            {
-                _items.Controls.Add(new Label
-                {
-                    Text = Loc.T(
-                        "まだ何も保存されていません"),
-                    ForeColor = Muted,
-                    AutoSize = true,
-                    Margin = new Padding(12, 16, 0, 0),
-                    BackColor = Bg,
-                });
-                _items.ResumeLayout();
-                return;
-            }
-            foreach (var item in shown)
-            {
-                _items.Controls.Add(
-                    _settings.BookmarkGallery
-                        ? MakeItemTile(item)
-                        : MakeItemRow(item));
-            }
-            _items.ResumeLayout();
-        }
-
-        private Panel MakeItemRow(
-            BookmarkItem item)
-        {
-            var row = new Panel
-            {
-                Width = RowWidth(),
-                Height = 88,
-                Margin = new Padding(4, 2, 4, 2),
-                BackColor = Card,
-                Cursor = Cursors.Hand,
-            };
-
-            var thumb = new PictureBox
-            {
-                Location = new Point(8, 8),
-                Size = new Size(72, 72),
-                SizeMode =
-                    PictureBoxSizeMode.Zoom,
-                BackColor = Field,
-                Cursor = Cursors.Hand,
-            };
-            LoadThumb(thumb, item);
-            row.Controls.Add(thumb);
-
-            var author = new Label
-            {
-                Text = "@" + (item.Author ?? ""),
-                Font = new Font(Font,
-                    FontStyle.Bold),
-                ForeColor = Color.White,
-                AutoSize = true,
-                Location = new Point(92, 8),
-                BackColor = Card,
-                Cursor = Cursors.Hand,
-            };
-            row.Controls.Add(author);
-
-            string when = "";
-            DateTime added;
-            if (DateTime.TryParse(item.Added,
-                out added))
-            {
-                when = added.ToString(
-                    "yyyy/MM/dd HH:mm");
-            }
-            var date = new Label
-            {
-                Text = when,
-                ForeColor = Muted,
-                AutoSize = true,
-                Location = new Point(
-                    92 + author.Width + 10, 9),
-                BackColor = Card,
-                Cursor = Cursors.Hand,
-            };
-            row.Controls.Add(date);
-
-            var text = new Label
-            {
-                Text = item.Text ?? "",
-                ForeColor = Color.FromArgb(
-                    231, 233, 234),
-                AutoSize = false,
-                AutoEllipsis = true,
-                Location = new Point(92, 30),
-                Size = new Size(
-                    row.Width - 140, 36),
-                Anchor = AnchorStyles.Top |
-                    AnchorStyles.Left |
-                    AnchorStyles.Right,
-                BackColor = Card,
-                Cursor = Cursors.Hand,
-            };
-            row.Controls.Add(text);
-
-            var tags = new Label
-            {
-                Text = string.Join("  ",
-                    item.Folders.ToArray()) +
-                    (item.Media.Count > 0
-                        ? "   " +
-                          Loc.T("メディアあり")
-                        : ""),
-                ForeColor = Muted,
-                AutoSize = false,
-                AutoEllipsis = true,
-                Location = new Point(92, 68),
-                Size = new Size(
-                    row.Width - 140, 16),
-                Anchor = AnchorStyles.Top |
-                    AnchorStyles.Left |
-                    AnchorStyles.Right,
-                BackColor = Card,
-                Cursor = Cursors.Hand,
-            };
-            row.Controls.Add(tags);
-
-            var del = new Button
-            {
-                Text = "✕",
-                Width = 30,
-                Height = 30,
-                FlatStyle = FlatStyle.Flat,
-                BackColor = Card,
-                ForeColor = Muted,
-                Location = new Point(
-                    row.Width - 38, 6),
-                Anchor = AnchorStyles.Top |
-                    AnchorStyles.Right,
-                TabStop = false,
-                Cursor = Cursors.Hand,
-            };
-            del.FlatAppearance.BorderSize = 0;
-            del.Click += (s, e) =>
-            {
-                var gone = _store.RemoveItem(
-                    item.Id);
-                DeleteMediaFiles(gone);
-                NotifyChanged();
-            };
-            row.Controls.Add(del);
-
-            EventHandler open = (s, e) =>
-                OpenItem(item);
-            row.Click += open;
-            thumb.Click += open;
-            author.Click += open;
-            text.Click += open;
-            tags.Click += open;
-
-            row.ContextMenuStrip =
-                MakeItemMenu(item);
-            thumb.ContextMenuStrip =
-                row.ContextMenuStrip;
-            text.ContextMenuStrip =
-                row.ContextMenuStrip;
-            return row;
+            _items.SetItems(
+                shown, _settings.BookmarkGallery);
+            LoadVisibleThumbs();
         }
 
 // Clicking a saved tweet opens the
@@ -2527,94 +2449,52 @@ namespace Twui
             }
         }
 
-        // Gallery tile: big thumbnail with the
-        // author under it.
-        private Panel MakeItemTile(
-            BookmarkItem item)
+        private void OnItemMenuOpening(
+            object sender,
+            CancelEventArgs e)
         {
-            var tile = new Panel
+            if (_contextItem == null)
             {
-                Width = 168,
-                Height = 200,
-                Margin = new Padding(4),
-                BackColor = Card,
-                Cursor = Cursors.Hand,
-            };
-            var thumb = new PictureBox
+                e.Cancel = true;
+                return;
+            }
+            while (_itemMenu.Items.Count > 0)
             {
-                Location = new Point(4, 4),
-                Size = new Size(160, 160),
-                SizeMode =
-                    PictureBoxSizeMode.Zoom,
-                BackColor = Field,
-                Cursor = Cursors.Hand,
-            };
-            LoadThumb(thumb, item);
-            tile.Controls.Add(thumb);
-            var author = new Label
-            {
-                Text = "@" + (item.Author ?? "") +
-                    (item.Media.Count > 1
-                        ? "  " + item.Media.Count
-                        : ""),
-                ForeColor = Color.White,
-                AutoSize = false,
-                AutoEllipsis = true,
-                Location = new Point(8, 168),
-                Size = new Size(152, 18),
-                BackColor = Card,
-                Cursor = Cursors.Hand,
-            };
-            tile.Controls.Add(author);
-            var del = new Button
-            {
-                Text = "✕",
-                Width = 26,
-                Height = 26,
-                FlatStyle = FlatStyle.Flat,
-                BackColor =
-                    Color.FromArgb(160, 0, 0, 0),
-                ForeColor = Color.White,
-                Location = new Point(138, 4),
-                TabStop = false,
-                Cursor = Cursors.Hand,
-            };
-            del.FlatAppearance.BorderSize = 0;
-            del.Click += (s, e) =>
-            {
-                var gone = _store.RemoveItem(
-                    item.Id);
-                DeleteMediaFiles(gone);
-                NotifyChanged();
-            };
-            tile.Controls.Add(del);
-            del.BringToFront();
-            EventHandler open = (s, e) =>
-                OpenItem(item);
-            tile.Click += open;
-            thumb.Click += open;
-            author.Click += open;
-            tile.ContextMenuStrip =
-                MakeItemMenu(item);
-            thumb.ContextMenuStrip =
-                tile.ContextMenuStrip;
-            return tile;
+                var oldItem = _itemMenu.Items[0];
+                _itemMenu.Items.RemoveAt(0);
+                oldItem.Dispose();
+            }
+            PopulateItemMenu(_contextItem);
         }
 
-        private ContextMenuStrip MakeItemMenu(
-            BookmarkItem item)
+        private void ShowItemMenu(
+            BookmarkItem item, Point location)
         {
-            var menu = new ContextMenuStrip
-            {
-                BackColor = Card,
-                ForeColor = Color.White,
-                ShowImageMargin = false,
-            };
+            _contextItem = item;
+            _itemMenu.Show(_items, location);
+        }
+
+        private void DeleteItem(BookmarkItem item)
+        {
+            var gone = _store.RemoveItem(item.Id);
+            DeleteMediaFiles(gone);
+            NotifyChanged();
+        }
+
+        private Image GetThumbImage(BookmarkItem item)
+        {
+            Image image;
+            return _thumbImages.TryGetValue(item, out image)
+                ? image : null;
+        }
+
+        private void PopulateItemMenu(BookmarkItem item)
+        {
             var open = new ToolStripMenuItem(
                 Loc.T("ツイートを開く"));
             open.Click += (s, e) =>
                 OpenTweetOf(item);
-            menu.Items.Add(open);
+            _itemMenu.Items.Add(open);
 
             if (HasViewableMedia(item))
             {
@@ -2622,7 +2502,7 @@ namespace Twui
                     Loc.T("メディアを見る"));
                 view.Click += (s, e) =>
                     OpenViewer(item);
-                menu.Items.Add(view);
+                _itemMenu.Items.Add(view);
             }
 
             if (item.Media.Count > 0)
@@ -2631,7 +2511,7 @@ namespace Twui
                     Loc.T("保存したメディアを開く"));
                 media.Click += (s, e) =>
                     OpenSavedMedia(item);
-                menu.Items.Add(media);
+                _itemMenu.Items.Add(media);
             }
             else if (_saveMedia != null)
             {
@@ -2639,7 +2519,7 @@ namespace Twui
                     Loc.T("メディアを保存"));
                 save.Click += (s, e) =>
                     _saveMedia(item);
-                menu.Items.Add(save);
+                _itemMenu.Items.Add(save);
             }
 
             var organize = new ToolStripMenuItem(
@@ -2674,7 +2554,7 @@ namespace Twui
             }
             if (_store.Folders.Count > 0)
             {
-                menu.Items.Add(organize);
+                _itemMenu.Items.Add(organize);
             }
 
             var delete = new ToolStripMenuItem(
@@ -2686,102 +2566,325 @@ namespace Twui
                 DeleteMediaFiles(gone);
                 NotifyChanged();
             };
-            menu.Items.Add(delete);
-            return menu;
+            _itemMenu.Items.Add(delete);
         }
 
-        private void LoadThumb(
-            PictureBox thumb, BookmarkItem item)
+        private void LoadVisibleThumbs()
         {
-            // A saved image beats the remote
-            // thumbnail: it survives deletion.
-            // Decoding happens off the UI
-            // thread and downscaled — originals
-            // are multi-megapixel, and decoding
-            // every one synchronously made the
-            // window slow to open.
-            foreach (var rel in item.Media)
+            if (!Visible || IsDisposed)
             {
-                string path = Path.Combine(
-                    _stateDir, rel);
-                string ext = Path.GetExtension(
-                    path).ToLowerInvariant();
-                if ((ext == ".jpg" ||
-                     ext == ".jpeg" ||
-                     ext == ".png" ||
-                     ext == ".gif" ||
-                     ext == ".webp") &&
-                    File.Exists(path))
+                return;
+            }
+            QueueThumbLoad(500);
+        }
+
+        private void QueueThumbLoad(int delay)
+        {
+            if (!Visible || IsDisposed ||
+                _thumbLoadInProgress || _thumbLoadTimer.Enabled)
+            {
+                return;
+            }
+            _thumbLoadTimer.Interval = delay;
+            _thumbLoadTimer.Start();
+        }
+
+        private async void LoadNextVisibleThumb()
+        {
+            _thumbLoadTimer.Stop();
+            if (!Visible || IsDisposed ||
+                _thumbLoadInProgress)
+            {
+                return;
+            }
+            var item = _items.FirstVisibleItem(candidate =>
+                !_thumbStarted.Contains(candidate) &&
+                !_thumbFailed.Contains(candidate) &&
+                !_thumbImages.ContainsKey(candidate) &&
+                (candidate.Media.Count > 0 ||
+                 !string.IsNullOrEmpty(candidate.Image)));
+            if (item == null)
+            {
+                return;
+            }
+            _thumbStarted.Add(item);
+            _thumbLoadInProgress = true;
+            _activeThumbItem = item;
+            int generation = _thumbGeneration;
+            string source = ThumbnailSourceKey(item);
+            CancellationToken token =
+                _thumbCancellation.Token;
+            Bitmap image = null;
+            try
+            {
+                image = await LoadThumbnailAsync(
+                    item, token);
+                if (image != null &&
+                    generation == _thumbGeneration &&
+                    !IsDisposed &&
+                    _store.Items.Contains(item) &&
+                    source == ThumbnailSourceKey(item))
                 {
-                    int generation =
-                        _thumbGeneration;
-                    Task.Run(() =>
+                    _thumbFailed.Remove(item);
+                    _thumbImages[item] = image;
+                    _thumbImageSources[item] = source;
+                    _thumbImageOrder.Enqueue(
+                        new KeyValuePair<BookmarkItem, Image>(
+                            item, image));
+                    image = null;
+                    TrimThumbnailCache();
+                    _items.Invalidate();
+                }
+                else if (source != ThumbnailSourceKey(item))
+                {
+                    _thumbStarted.Remove(item);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                if (!token.IsCancellationRequested)
+                {
+                    _thumbFailed.Add(item);
+                    _thumbStarted.Remove(item);
+                    Trace.TraceWarning(
+                        "Bookmark thumbnail request timed out.");
+                }
+            }
+            catch (Exception ex) when (
+                ex is HttpRequestException ||
+                ex is IOException ||
+                ex is UnauthorizedAccessException ||
+                ex is ArgumentException ||
+                ex is FormatException ||
+                ex is InvalidOperationException ||
+                ex is NotSupportedException ||
+                ex is ExternalException ||
+                ex is OutOfMemoryException ||
+                ex is ThreadStateException ||
+                ex is System.Security.SecurityException)
+            {
+                _thumbFailed.Add(item);
+                _thumbStarted.Remove(item);
+                Trace.TraceWarning(
+                    "Bookmark thumbnail load failed: {0}", ex.Message);
+            }
+            finally
+            {
+                if (image != null)
+                {
+                    image.Dispose();
+                }
+                if (generation == _thumbGeneration &&
+                    !IsDisposed &&
+                    ReferenceEquals(_activeThumbItem, item))
+                {
+                    _activeThumbItem = null;
+                    _thumbLoadInProgress = false;
+                    QueueThumbLoad(80);
+                }
+            }
+        }
+
+        private void TrimThumbnailCache()
+        {
+            while (_thumbImageOrder.Count >
+                MaxCachedThumbnails)
+            {
+                var oldest = _thumbImageOrder.Dequeue();
+                Image image;
+                if (!_thumbImages.TryGetValue(
+                    oldest.Key, out image) ||
+                    !ReferenceEquals(image, oldest.Value))
+                {
+                    continue;
+                }
+                _thumbImages.Remove(oldest.Key);
+                _thumbImageSources.Remove(oldest.Key);
+                _thumbStarted.Remove(oldest.Key);
+                image.Dispose();
+            }
+        }
+
+        private void CancelActiveThumbLoad()
+        {
+            var item = _activeThumbItem;
+            if (item == null) return;
+            _thumbCancellation.Cancel();
+            _thumbCancellation =
+                new CancellationTokenSource();
+            _thumbStarted.Remove(item);
+            _activeThumbItem = null;
+            _thumbLoadInProgress = false;
+        }
+
+        private void PruneThumbnailCache()
+        {
+            var storedItems = new HashSet<BookmarkItem>(
+                _store.Items);
+            var removed = new List<BookmarkItem>();
+            foreach (var cached in _thumbImages)
+            {
+                string source;
+                if (!storedItems.Contains(cached.Key) ||
+                    !_thumbImageSources.TryGetValue(
+                        cached.Key, out source) ||
+                    source != ThumbnailSourceKey(cached.Key))
+                {
+                    removed.Add(cached.Key);
+                }
+            }
+            foreach (var item in removed)
+            {
+                Image image;
+                if (_thumbImages.TryGetValue(item, out image))
+                {
+                    image.Dispose();
+                    _thumbImages.Remove(item);
+                }
+                _thumbImageSources.Remove(item);
+                _thumbStarted.Remove(item);
+            }
+            _thumbStarted.RemoveWhere(
+                item => !storedItems.Contains(item));
+            _thumbFailed.RemoveWhere(
+                item => !storedItems.Contains(item));
+            if (_activeThumbItem != null &&
+                !storedItems.Contains(_activeThumbItem))
+            {
+                CancelActiveThumbLoad();
+            }
+        }
+
+        private static string ThumbnailSourceKey(
+            BookmarkItem item)
+        {
+            return (item.Image ?? "") + "\n" +
+                string.Join("\n", item.Media);
+        }
+
+        private async Task<Bitmap> LoadThumbnailAsync(
+            BookmarkItem item, CancellationToken token)
+        {
+            await _thumbDecodeSlots.WaitAsync(token)
+                .ConfigureAwait(false);
+            try
+            {
+                token.ThrowIfCancellationRequested();
+                foreach (string relativePath in item.Media)
+                {
+                    string path = Path.Combine(
+                        _stateDir, relativePath);
+                    string extension = Path.GetExtension(path)
+                        .ToLowerInvariant();
+                    if ((extension == ".jpg" ||
+                         extension == ".jpeg" ||
+                         extension == ".png" ||
+                         extension == ".gif" ||
+                         extension == ".webp") &&
+                        File.Exists(path))
                     {
-                        Bitmap bmp = null;
                         try
                         {
-                            using (var fs =
-                                File.OpenRead(path))
-                            using (var img =
-                                Image.FromStream(fs))
-                            {
-                                double scale =
-                                    Math.Min(1.0,
-                                        320.0 /
-                                        Math.Max(
-                                            img.Width,
-                                            img.Height));
-                                bmp = new Bitmap(
-                                    img,
-                                    Math.Max(1,
-                                        (int)(img.Width *
-                                            scale)),
-                                    Math.Max(1,
-                                        (int)(img.Height *
-                                            scale)));
-                            }
+                            return await Task.Run(
+                                () => DecodeLocalThumbnail(
+                                    path, token),
+                                token).ConfigureAwait(false);
                         }
-                        catch
+                        catch (Exception ex) when (
+                            ex is IOException ||
+                            ex is UnauthorizedAccessException ||
+                            ex is ArgumentException ||
+                            ex is ExternalException ||
+                            ex is OutOfMemoryException ||
+                            ex is NotSupportedException)
                         {
-                            if (bmp != null)
-                            {
-                                bmp.Dispose();
-                            }
-                            return;
+                            Trace.TraceWarning(
+                                "Saved bookmark thumbnail failed; " +
+                                "trying its remote preview: {0}",
+                                ex.Message);
                         }
-                        try
-                        {
-                            BeginInvoke(new Action(
-                                () =>
-                            {
-                                if (IsDisposed ||
-                                    thumb.IsDisposed ||
-                                    generation !=
-                                        _thumbGeneration)
-                                {
-                                    bmp.Dispose();
-                                    return;
-                                }
-                                _thumbs.Add(bmp);
-                                thumb.Image = bmp;
-                            }));
-                        }
-                        catch
-                        {
-                            bmp.Dispose();
-                        }
-                    });
-                    return;
+                    }
                 }
-            }
-            if (!string.IsNullOrEmpty(item.Image))
-            {
-                try
+                if (string.IsNullOrEmpty(item.Image))
                 {
-                    thumb.LoadAsync(item.Image);
+                    return null;
                 }
-                catch { /* placeholder stays */ }
+                using (var response = await ThumbnailHttp.GetAsync(
+                    item.Image, token).ConfigureAwait(false))
+                {
+                    response.EnsureSuccessStatusCode();
+                    byte[] data = await response.Content
+                        .ReadAsByteArrayAsync()
+                        .ConfigureAwait(false);
+                    token.ThrowIfCancellationRequested();
+                    return await Task.Run(
+                        () => DecodeRemoteThumbnail(data, token),
+                        token).ConfigureAwait(false);
+                }
             }
+            finally
+            {
+                _thumbDecodeSlots.Release();
+            }
+        }
+
+        private static Bitmap DecodeLocalThumbnail(
+            string path, CancellationToken token)
+        {
+            return DecodeAtLowPriority(() =>
+            {
+                token.ThrowIfCancellationRequested();
+                using (var stream = File.OpenRead(path))
+                using (var image = Image.FromStream(stream))
+                {
+                    return ScaleThumbnail(image);
+                }
+            });
+        }
+
+        private static Bitmap DecodeRemoteThumbnail(
+            byte[] data, CancellationToken token)
+        {
+            return DecodeAtLowPriority(() =>
+            {
+                token.ThrowIfCancellationRequested();
+                using (var stream = new MemoryStream(data))
+                using (var image = Image.FromStream(stream))
+                {
+                    return ScaleThumbnail(image);
+                }
+            });
+        }
+
+        private static Bitmap DecodeAtLowPriority(
+            Func<Bitmap> decode)
+        {
+            var worker = Thread.CurrentThread;
+            ThreadPriority previousPriority = worker.Priority;
+            bool priorityChanged = false;
+            try
+            {
+                worker.Priority = ThreadPriority.BelowNormal;
+                priorityChanged = true;
+                return decode();
+            }
+            finally
+            {
+                if (priorityChanged)
+                {
+                    worker.Priority = previousPriority;
+                }
+            }
+        }
+
+        private static Bitmap ScaleThumbnail(Image image)
+        {
+            double scale = Math.Min(1.0,
+                320.0 / Math.Max(image.Width, image.Height));
+            return new Bitmap(
+                image,
+                Math.Max(1, (int)(image.Width * scale)),
+                Math.Max(1, (int)(image.Height * scale)));
         }
 
         private void OpenSavedMedia(
@@ -3175,11 +3278,14 @@ namespace Twui
         {
             if (disposing)
             {
-                foreach (var img in _thumbs)
+                foreach (var img in _thumbImages.Values)
                 {
                     img.Dispose();
                 }
-                _thumbs.Clear();
+                _thumbImages.Clear();
+                _thumbImageSources.Clear();
+                _thumbImageOrder.Clear();
+                _thumbFailed.Clear();
             }
             base.Dispose(disposing);
         }
