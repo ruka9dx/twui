@@ -722,8 +722,37 @@ namespace Twui
             FormClosing += (s, e) => CaptureBounds();
             try
             {
-                Icon = Icon.ExtractAssociatedIcon(
-                    Application.ExecutablePath);
+                // Taskbar icon from the embedded
+                // PNG, not the exe: builds where
+                // the .ico was missing (fresh
+                // clone) left the taskbar button
+                // blank.
+                var asm = typeof(MainForm)
+                    .Assembly;
+                using (var stream = asm
+                    .GetManifestResourceStream(
+                        "twui-icon.png"))
+                {
+                    if (stream != null)
+                    {
+                        using (var src = new Bitmap(
+                            Image.FromStream(
+                                stream)))
+                        using (var small =
+                            new Bitmap(src, 64, 64))
+                        {
+                            Icon = Icon.FromHandle(
+                                small.GetHicon());
+                        }
+                    }
+                }
+                if (Icon == null)
+                {
+                    Icon = Icon
+                        .ExtractAssociatedIcon(
+                            Application
+                                .ExecutablePath);
+                }
             }
             catch { /* icon is cosmetic */ }
 
