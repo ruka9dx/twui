@@ -118,6 +118,9 @@ namespace Twui
         public string Language = "ja";
         // Accent color as "#RRGGBB".
         public string AccentColor = "#1D9BF0";
+        public string FontFamily = "";
+        public string FavoriteFonts = "";
+        public int NavSpacing = 48;
         // "x,y,width,height,maximized" of the main
         // window, or "" when never captured. The
         // bounds memory itself is always on (no
@@ -135,6 +138,34 @@ namespace Twui
         // Open clicked images in twui's own
         // viewer instead of X's.
         public bool ImageViewer = true;
+        // Local bookmark folders: a folder
+        // button on every tweet, saved on this
+        // PC only (see Bookmarks.cs).
+        public bool LocalBookmarks = true;
+        // Download a saved tweet's photos and
+        // videos alongside it, so they stay
+        // viewable after the original is gone.
+        public bool BookmarkSaveMedia = true;
+        // Clicking a saved tweet in the
+        // bookmarks window opens the in-window
+        // media viewer (true) or the original
+        // tweet (false).
+        public bool BookmarkClickViewer = true;
+        // Bookmarks window list style: false
+        // is the detailed rows, true the
+        // big-thumbnail gallery. Sort is by
+        // date added, descending unless
+        // BookmarkSortAsc.
+        public bool BookmarkGallery = false;
+        public bool BookmarkSortAsc = false;
+        // Bookmarks window presentation, like
+        // the preferences: "overlay" is
+        // centred on the main window (click
+        // outside or Esc closes), "window" is
+        // a normal movable window. Size
+        // preset applies to the overlay.
+        public string BookmarkStyle = "window";
+        public string BookmarkSize = "medium";
 
         private const string FileName =
             "app-settings.json";
@@ -199,6 +230,23 @@ namespace Twui
                     {
                         settings.PrefsSize = pSize;
                     }
+                    string bStyle = ExtractString(
+                        text, "bookmarkStyle");
+                    if (bStyle == "window" ||
+                        bStyle == "overlay")
+                    {
+                        settings.BookmarkStyle =
+                            bStyle;
+                    }
+                    string bSize = ExtractString(
+                        text, "bookmarkSize");
+                    if (bSize == "small" ||
+                        bSize == "medium" ||
+                        bSize == "large")
+                    {
+                        settings.BookmarkSize =
+                            bSize;
+                    }
                     string lang = ExtractString(
                         text, "language");
                     if (lang == "en" || lang == "ko" ||
@@ -206,11 +254,77 @@ namespace Twui
                     {
                         settings.Language = lang;
                     }
+                    settings.FontFamily =
+                        ExtractString(text,
+                            "fontFamily") ?? "";
+                    settings.FavoriteFonts =
+                        ExtractString(text,
+                            "favoriteFonts") ?? "";
+                    int navSp = ExtractInt(text,
+                        "navSpacing");
+                    if (navSp >= 32 && navSp <= 80)
+                    {
+                        settings.NavSpacing = navSp;
+                    }
                     string accent = ExtractString(
                         text, "accentColor");
                     if (Theme.IsValidHex(accent))
                     {
                         settings.AccentColor = accent;
+                    }
+                    if (text.Contains(
+                        "\"suspendOnMinimize\":false"))
+                    {
+                        settings.SuspendOnMinimize =
+                            false;
+                    }
+                    if (text.Contains(
+                        "\"alwaysOnTop\":true"))
+                    {
+                        settings.AlwaysOnTop = true;
+                    }
+                    int opacity = ExtractInt(text,
+                        "opacityPercent");
+                    if (opacity >= 40 &&
+                        opacity <= 100)
+                    {
+                        settings.OpacityPercent =
+                            opacity;
+                    }
+                    if (text.Contains(
+                        "\"imageViewer\":false"))
+                    {
+                        settings.ImageViewer = false;
+                    }
+                    if (text.Contains(
+                        "\"localBookmarks\":false"))
+                    {
+                        settings.LocalBookmarks =
+                            false;
+                    }
+                    if (text.Contains(
+                        "\"bookmarkSaveMedia\":false"))
+                    {
+                        settings.BookmarkSaveMedia =
+                            false;
+                    }
+                    if (text.Contains(
+                        "\"bookmarkClickViewer\":false"))
+                    {
+                        settings.BookmarkClickViewer =
+                            false;
+                    }
+                    if (text.Contains(
+                        "\"bookmarkGallery\":true"))
+                    {
+                        settings.BookmarkGallery =
+                            true;
+                    }
+                    if (text.Contains(
+                        "\"bookmarkSortAsc\":true"))
+                    {
+                        settings.BookmarkSortAsc =
+                            true;
                     }
                 }
             }
@@ -306,11 +420,47 @@ namespace Twui
                     PrefsStyle +
                     "\",\n  \"prefsSize\": \"" +
                     PrefsSize +
+                    "\",\n  \"bookmarkStyle\": \"" +
+                    BookmarkStyle +
+                    "\",\n  \"bookmarkSize\": \"" +
+                    BookmarkSize +
                     "\",\n  \"language\": \"" +
                     Language +
-                    "\",\n  \"accentColor\": \"" +
+                    "\",\n  \"fontFamily\": \"" +
+                    FontFamily +
+                    "\",\n  \"favoriteFonts\": \"" +
+                    FavoriteFonts +
+                    "\",\n  \"navSpacing\": " +
+                    NavSpacing +
+                    ",\n  \"accentColor\": \"" +
                     AccentColor +
-                    "\",\n  \"windowBounds\": \"" +
+                    "\",\n  \"suspendOnMinimize\": " +
+                    (SuspendOnMinimize
+                        ? "true" : "false") +
+                    ",\n  \"alwaysOnTop\": " +
+                    (AlwaysOnTop
+                        ? "true" : "false") +
+                    ",\n  \"opacityPercent\": " +
+                    OpacityPercent +
+                    ",\n  \"imageViewer\": " +
+                    (ImageViewer
+                        ? "true" : "false") +
+                    ",\n  \"localBookmarks\": " +
+                    (LocalBookmarks
+                        ? "true" : "false") +
+                    ",\n  \"bookmarkSaveMedia\": " +
+                    (BookmarkSaveMedia
+                        ? "true" : "false") +
+                    ",\n  \"bookmarkClickViewer\": " +
+                    (BookmarkClickViewer
+                        ? "true" : "false") +
+                    ",\n  \"bookmarkGallery\": " +
+                    (BookmarkGallery
+                        ? "true" : "false") +
+                    ",\n  \"bookmarkSortAsc\": " +
+                    (BookmarkSortAsc
+                        ? "true" : "false") +
+                    ",\n  \"windowBounds\": \"" +
                     WindowBounds + "\"\n}\n");
             }
             catch { /* best-effort */ }
@@ -319,7 +469,7 @@ namespace Twui
 
     internal sealed class MainForm : Form
     {
-        private const string CptVersion = "4.99.7";
+        private const string CptVersion = "4.99.8";
         private const string CptUrl =
             "https://github.com/insin/control-panel-for-twitter" +
             "/releases/download/v" + CptVersion +
@@ -395,9 +545,15 @@ namespace Twui
         // preferences; null while it is closed.
         private Form _shade;
         // Chrome buttons that live in the
-        // custom title bar: reload and settings.
+        // custom title bar: reload, settings
+        // and (right of settings) bookmarks.
         private ReloadButton _reloadBtn;
         private Button _settingsBtn;
+        private Button _bookmarksBtn;
+        // Local bookmark folders and their
+        // window (see Bookmarks.cs).
+        private BookmarkStore _bookmarkStore;
+        private BookmarksForm _bookmarksForm;
         private static string _appDir;
         private static string _stateDir;
         private bool _revealed;
@@ -477,6 +633,8 @@ namespace Twui
             }
             catch { /* best-effort */ }
             _appSettings = AppSettings.Load(_stateDir);
+            _bookmarkStore =
+                BookmarkStore.Load(_stateDir);
             Loc.Current = _appSettings.Language;
             Theme.Set(_appSettings.AccentColor);
             ApplyWindowSettings();
@@ -511,6 +669,19 @@ namespace Twui
             }
             catch { /* cosmetic only */ }
             ClientSize = new Size(1500, 900);
+            // On a scaled laptop display the
+            // working area can be smaller than
+            // the default size; centring an
+            // oversized window buries the title
+            // bar above the screen. Clamp to
+            // the working area.
+            var workArea = Screen.PrimaryScreen
+                .WorkingArea;
+            ClientSize = new Size(
+                Math.Min(ClientSize.Width,
+                    workArea.Width - 40),
+                Math.Min(ClientSize.Height,
+                    workArea.Height - 40));
             StartPosition = FormStartPosition.CenterScreen;
             // Restore the last window size/position
             // (always remembered; there is no toggle).
@@ -535,6 +706,26 @@ namespace Twui
                     savedBounds = InsetBounds(
                         savedBounds);
                 }
+                // Keep the restored rect inside
+                // its monitor's working area, so
+                // bounds saved on a bigger or
+                // differently scaled display
+                // cannot bury the title bar.
+                var wa = Screen
+                    .FromRectangle(savedBounds)
+                    .WorkingArea;
+                savedBounds.Width = Math.Min(
+                    savedBounds.Width, wa.Width);
+                savedBounds.Height = Math.Min(
+                    savedBounds.Height, wa.Height);
+                savedBounds.X = Math.Max(wa.Left,
+                    Math.Min(savedBounds.X,
+                        wa.Right -
+                            savedBounds.Width));
+                savedBounds.Y = Math.Max(wa.Top,
+                    Math.Min(savedBounds.Y,
+                        wa.Bottom -
+                            savedBounds.Height));
                 StartPosition =
                     FormStartPosition.Manual;
                 Bounds = savedBounds;
@@ -552,8 +743,23 @@ namespace Twui
             FormClosing += (s, e) => CaptureBounds();
             try
             {
-                Icon = Icon.ExtractAssociatedIcon(
-                    Application.ExecutablePath);
+                // Taskbar icon from the embedded
+                // .ico (proper multi-size), not
+                // the exe file: builds where the
+                // exe icon was missing left the
+                // taskbar button blank.
+                var asm = typeof(MainForm)
+                    .Assembly;
+                using (var stream = asm
+                    .GetManifestResourceStream(
+                        "twui.ico"))
+                {
+                    if (stream != null)
+                    {
+                        Icon = new Icon(stream,
+                            new Size(64, 64));
+                    }
+                }
             }
             catch { /* icon is cosmetic */ }
 
@@ -685,8 +891,8 @@ namespace Twui
             _settingsBtn = new RoundButton
             {
                 Text = Loc.T("設定"),
-                Font = new Font("Yu Gothic UI", 9f),
-                Size = new Size(100, 32),
+                Font = new Font("Yu Gothic UI", 11f),
+                Size = new Size(116, 36),
                 ForeColor = Color.White,
                 TabStop = false,
                 Cursor = Cursors.Hand,
@@ -709,6 +915,38 @@ namespace Twui
                     _settingsBtn.Height));
             _settingsBtn.Click +=
                 (s, e) => OpenPreferences();
+
+            // Local bookmarks, right of the
+            // settings button; hidden entirely
+            // when the feature is off.
+            _bookmarksBtn = new RoundButton
+            {
+                Text = Loc.T("ブックマーク"),
+                Font = new Font("Yu Gothic UI", 11f),
+                Size = new Size(158, 36),
+                ForeColor = Color.White,
+                TabStop = false,
+                Cursor = Cursors.Hand,
+                Visible = _appSettings
+                    .LocalBookmarks,
+            };
+            try
+            {
+                var folder = BookmarkStore
+                    .FolderBitmap(Theme.Accent);
+                ((RoundButton)_bookmarksBtn)
+                    .GlyphImage = new Bitmap(
+                        folder, new Size(18, 18));
+            }
+            catch { /* text-only is fine */ }
+            _bookmarksBtn.Region = Region.FromHrgn(
+                CreateRoundRectRgn(0, 0,
+                    _bookmarksBtn.Width + 1,
+                    _bookmarksBtn.Height + 1,
+                    _bookmarksBtn.Height,
+                    _bookmarksBtn.Height));
+            _bookmarksBtn.Click +=
+                (s, e) => OpenBookmarks();
 
             // The custom title bar: icon +
             // wordmark on the left (the drag
@@ -824,6 +1062,7 @@ namespace Twui
             _titleBar.Controls.Add(titleText);
             _titleBar.Controls.Add(_reloadBtn);
             _titleBar.Controls.Add(_settingsBtn);
+            _titleBar.Controls.Add(_bookmarksBtn);
             _titleBar.Controls.Add(_captionMin);
             _titleBar.Controls.Add(_captionMax);
             _titleBar.Controls.Add(_captionClose);
@@ -869,6 +1108,14 @@ namespace Twui
                 178,
                 (TitleBarHeight -
                     _settingsBtn.Height) / 2);
+            if (_bookmarksBtn != null)
+            {
+                _bookmarksBtn.Location =
+                    new Point(288,
+                        (TitleBarHeight -
+                            _bookmarksBtn.Height)
+                            / 2);
+            }
             int w = ClientSize.Width;
             _captionClose.SetBounds(
                 w - 46, 0, 46, TitleBarHeight);
@@ -925,6 +1172,40 @@ namespace Twui
         // borders go away. The visible frame
         // is stripped in WM_NCCALCSIZE below,
         // so nothing of them is ever drawn.
+        protected override void
+            OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            // Push the icon to the window
+            // explicitly, both sizes. The
+            // Icon property alone left the
+            // taskbar button blank on some
+            // builds, so do not rely on it.
+            try
+            {
+                if (Icon != null)
+                {
+                    SendMessage(Handle, 0x0080,
+                        (IntPtr)1,
+                        Icon.Handle);
+                    SendMessage(Handle, 0x0080,
+                        IntPtr.Zero,
+                        Icon.Handle);
+                    Log("native: icon set " +
+                        Icon.Size);
+                }
+                else
+                {
+                    Log("native: icon missing");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("native: icon failed " +
+                    ex.Message);
+            }
+        }
+
         protected override CreateParams
             CreateParams
         {
@@ -1341,6 +1622,443 @@ namespace Twui
                 });
             }
             return isNew;
+        }
+
+        // --------------------------------------------------
+        // local bookmark folders (Bookmarks.cs +
+        // assets/bookmarks.js)
+        // --------------------------------------------------
+        // The page-side folder popup was used.
+        // Payload: "set:" or "new:" plus JSON
+        // {"id", "author", "text", "image",
+        // "images", "folder", "on"} — "new"
+        // creates the folder and adds the tweet
+        // in one step.
+        private void HandleBookmarkMessage(
+            string payload)
+        {
+            try
+            {
+                bool create = payload.StartsWith(
+                    "new:", StringComparison.Ordinal);
+                string json = payload.Substring(4);
+                var ser = new JavaScriptSerializer();
+                var dict = ser.DeserializeObject(
+                        json)
+                    as Dictionary<string, object>;
+                if (dict == null) return;
+                Func<string, string> str = key =>
+                {
+                    object v;
+                    return dict.TryGetValue(
+                        key, out v)
+                        ? v as string : null;
+                };
+                string id = str("id");
+                string folder = (str("folder") ?? "")
+                    .Trim();
+                if (string.IsNullOrEmpty(id) ||
+                    folder.Length == 0)
+                {
+                    return;
+                }
+                bool on = create;
+                object onObj;
+                if (!create && dict.TryGetValue(
+                        "on", out onObj) &&
+                    onObj is bool)
+                {
+                    on = (bool)onObj;
+                }
+                var before = _bookmarkStore.Find(id);
+                var item = _bookmarkStore
+                    .SetMembership(id, str("author"),
+                        str("text"), str("image"),
+                        folder, on);
+                if (item == null && before != null)
+                {
+                    // Last folder removed: the
+                    // saved media goes with it.
+                    DeleteBookmarkMedia(before);
+                }
+                OnBookmarksChanged();
+                Log("native: bookmark " +
+                    (on ? "add " : "remove ") +
+                    id + " -> " + folder);
+                if (on && item != null &&
+                    _appSettings.BookmarkSaveMedia &&
+                    item.Media.Count == 0)
+                {
+                    var domImages =
+                        new List<string>();
+                    object imgsObj;
+                    if (dict.TryGetValue(
+                            "images", out imgsObj))
+                    {
+                        foreach (var u in
+                            AsObjectList(imgsObj))
+                        {
+                            var s = u as string;
+                            if (s != null)
+                            {
+                                domImages.Add(s);
+                            }
+                        }
+                    }
+                    var target = item;
+                    Task.Run(async () =>
+                        await SaveBookmarkMediaAsync(
+                            target, domImages));
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("native: bookmark failed: " +
+                    ex.Message);
+            }
+        }
+
+        // Persist the store, re-push the state
+        // into the page (button highlights and
+        // any open popup), and refresh the
+        // bookmarks window if it is open.
+        private void OnBookmarksChanged()
+        {
+            _bookmarkStore.Save(_stateDir);
+            PushBookmarkState();
+            if (_bookmarksForm != null &&
+                !_bookmarksForm.IsDisposed &&
+                _bookmarksForm.Visible)
+            {
+                _bookmarksForm.RefreshAll();
+            }
+        }
+
+        private void PushBookmarkState()
+        {
+            try
+            {
+                if (_web == null ||
+                    _web.CoreWebView2 == null)
+                {
+                    return;
+                }
+                string json = _bookmarkStore
+                    .StateJson(_appSettings
+                        .LocalBookmarks);
+                _ = _web.ExecuteScriptAsync(
+                    "window.__twuiBookmarkState = " +
+                    json + ";" +
+                    "window." +
+                    "__twuiBookmarkStateChanged &&" +
+                    "window." +
+                    "__twuiBookmarkStateChanged()");
+            }
+            catch { /* page not ready */ }
+        }
+
+        private void OpenBookmarks()
+        {
+            if (_bookmarksForm == null ||
+                _bookmarksForm.IsDisposed)
+            {
+                _bookmarksForm = new BookmarksForm(
+                    _bookmarkStore, _stateDir,
+                    url =>
+                    {
+                        try
+                        {
+                            _web.CoreWebView2
+                                .Navigate(url);
+                        }
+                        catch { /* not ready */ }
+                        Activate();
+                    },
+                    () =>
+                    {
+                        _bookmarkStore.Save(
+                            _stateDir);
+                        PushBookmarkState();
+                    },
+                    item =>
+                    {
+                        Task.Run(async () =>
+                            await
+                            SaveBookmarkMediaAsync(
+                                item,
+                                new List<string>()));
+                    },
+                    () => _appSettings
+                        .BookmarkClickViewer,
+                    _appSettings,
+                    () => _appSettings.Save(
+                        _stateDir));
+                _bookmarksForm.FormClosed +=
+                    (s, e) =>
+                    {
+                        _bookmarksForm = null;
+                        CloseShade();
+                        // Clicking the shade used
+                        // to sometimes leave the
+                        // main window behind other
+                        // apps: activation went to
+                        // the shade, then nowhere.
+                        // Take it back explicitly.
+                        if (Visible &&
+                            WindowState !=
+                                FormWindowState
+                                    .Minimized)
+                        {
+                            Activate();
+                            BringToFront();
+                        }
+                    };
+            }
+            bool opening = !_bookmarksForm.Visible;
+            if (opening)
+            {
+                // Build the list only when opening.
+                // Bookmark changes refresh it while visible.
+                _bookmarksForm.RefreshAll();
+            }
+            bool overlay = _appSettings
+                .BookmarkStyle == "overlay";
+            _bookmarksForm.SetOverlayStyle(
+                overlay, Bounds);
+            if (opening)
+            {
+                if (!overlay)
+                {
+                    // Open centred on this
+                    // window, on whichever monitor
+                    // it is on — the default
+                    // placement put the bookmarks
+                    // window on the main monitor
+                    // even when twui sat on the
+                    // sub one.
+                    var area = Screen
+                        .FromControl(this)
+                        .WorkingArea;
+                    int x = Left +
+                        (Width -
+                            _bookmarksForm.Width) /
+                            2;
+                    int y = Top +
+                        (Height -
+                            _bookmarksForm.Height) /
+                            2;
+                    x = Math.Max(area.Left,
+                        Math.Min(x, area.Right -
+                            _bookmarksForm.Width));
+                    y = Math.Max(area.Top,
+                        Math.Min(y, area.Bottom -
+                            _bookmarksForm.Height));
+                    _bookmarksForm.StartPosition =
+                        FormStartPosition.Manual;
+                    _bookmarksForm.Location =
+                        new Point(x, y);
+                }
+                else
+                {
+                    _bookmarksForm.StartPosition =
+                        FormStartPosition.Manual;
+                    // Dim shade over the main
+                    // window, like the settings
+                    // overlay: page buttons
+                    // behind must not react, and
+                    // clicking the shade closes.
+                    // Same presentation as the
+                    // preferences overlay: shade
+                    // fades in while the window
+                    // grows from 94% to full size
+                    // around its centre.
+                    ShowShade(() =>
+                    {
+                        if (_bookmarksForm !=
+                            null)
+                        {
+                            _bookmarksForm.Close();
+                        }
+                    });
+                    _bookmarksForm.Opacity = 1;
+                    _bookmarksForm.ShowOverlay(
+                        this, Bounds);
+                    return;
+                }
+                _bookmarksForm.Opacity = 1;
+                _bookmarksForm.Show(this);
+            }
+            // Show(owner) on an already-visible
+            // form throws; just bring it front.
+            _bookmarksForm.Activate();
+        }
+
+        private static void DeleteBookmarkMedia(
+            BookmarkItem item)
+        {
+            if (item == null) return;
+            try
+            {
+                string dir = Path.Combine(
+                    _stateDir, "bookmarks-media",
+                    item.Id);
+                if (Directory.Exists(dir))
+                {
+                    Directory.Delete(dir, true);
+                }
+            }
+            catch { /* leftover files are inert */ }
+        }
+
+        // Download a saved tweet's media into
+        // bookmarks-media/<id>/ so it survives
+        // the original being deleted. Silent:
+        // no progress panel, just a log line.
+        private async Task SaveBookmarkMediaAsync(
+            BookmarkItem item,
+            List<string> domImages)
+        {
+            try
+            {
+                var items =
+                    await ResolveTweetMediaAsync(
+                        item.Id, domImages);
+                if (items.Count == 0)
+                {
+                    Log("native: bookmark media: " +
+                        "none found for " + item.Id);
+                    return;
+                }
+                string dir = Path.Combine(
+                    _stateDir, "bookmarks-media",
+                    item.Id);
+                Directory.CreateDirectory(dir);
+                var saved = new List<string>();
+                for (int i = 0;
+                    i < items.Count; i++)
+                {
+                    string name = (i + 1) +
+                        items[i].Ext;
+                    string path = Path.Combine(
+                        dir, name);
+                    using (var resp = await _copyHttp
+                        .GetAsync(items[i].Url))
+                    {
+                        resp.EnsureSuccessStatusCode();
+                        using (var src = await resp
+                            .Content
+                            .ReadAsStreamAsync())
+                        using (var dst =
+                            File.Create(path))
+                        {
+                            await src.CopyToAsync(dst);
+                        }
+                    }
+                    saved.Add(Path.Combine(
+                        "bookmarks-media", item.Id,
+                        name));
+                }
+                // The item may have been removed
+                // while downloading; only record
+                // the files when it still exists.
+                if (_bookmarkStore.Find(item.Id)
+                    != null)
+                {
+                    item.Media = saved;
+                    _bookmarkStore.Save(_stateDir);
+                    Log("native: bookmark media: " +
+                        saved.Count +
+                        " file(s) for " + item.Id);
+                    BeginInvoke(new Action(() =>
+                    {
+                        if (_bookmarksForm != null &&
+                            !_bookmarksForm
+                                .IsDisposed &&
+                            _bookmarksForm.Visible)
+                        {
+                            _bookmarksForm
+                                .RefreshAll();
+                        }
+                    }));
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("native: bookmark media " +
+                    "failed: " + ex.Message);
+            }
+        }
+
+        // The same resolution chain the download
+        // button uses: sniffed cache, then the
+        // syndication endpoint, then the photo
+        // URLs the page could see.
+        private async Task<List<MediaItem>>
+            ResolveTweetMediaAsync(
+                string id, List<string> domImages)
+        {
+            var items = new List<MediaItem>();
+            lock (_mediaCache)
+            {
+                TweetMedia tm;
+                if (_mediaCache.TryGetValue(
+                        id, out tm))
+                {
+                    items.AddRange(tm.Items);
+                }
+            }
+            if (items.Count == 0)
+            {
+                var fetched =
+                    await FetchSyndicationAsync(id);
+                if (fetched != null)
+                {
+                    lock (_mediaCache)
+                    {
+                        TweetMedia tm;
+                        if (!_mediaCache
+                            .TryGetValue(id, out tm))
+                        {
+                            tm = new TweetMedia();
+                            _mediaCache[id] = tm;
+                        }
+                        foreach (var fi in
+                            fetched.Items)
+                        {
+                            bool known = false;
+                            foreach (var existing
+                                in tm.Items)
+                            {
+                                if (existing.Url ==
+                                    fi.Url)
+                                {
+                                    known = true;
+                                    break;
+                                }
+                            }
+                            if (!known)
+                            {
+                                tm.Items.Add(fi);
+                            }
+                        }
+                        items.AddRange(tm.Items);
+                    }
+                }
+            }
+            if (items.Count == 0 &&
+                domImages != null)
+            {
+                foreach (var url in domImages)
+                {
+                    items.Add(new MediaItem
+                    {
+                        Url = url,
+                        Ext = ExtOfUrl(url),
+                        IsVideo = false,
+                    });
+                }
+            }
+            return items;
         }
 
         // The page-side download button was clicked.
@@ -2363,7 +3081,7 @@ namespace Twui
             // would kill the process without a managed
             // exception). Re-enable once the crash point
             // is identified from the log.
-            // MixerBranding.Start(Log);
+            // MixerBranding.Start(Log); // crashes, investigating
             try
             {
                 await InitAsync();
@@ -2574,6 +3292,16 @@ namespace Twui
                                 "twui:media:".Length));
                         return;
                     }
+                    if (msg.StartsWith(
+                        "twui:bookmark:",
+                        StringComparison.Ordinal))
+                    {
+                        HandleBookmarkMessage(
+                            msg.Substring(
+                                "twui:bookmark:"
+                                    .Length));
+                        return;
+                    }
                     Log("native: page: " + msg);
                 }
                 catch { /* not a string message */ }
@@ -2715,6 +3443,8 @@ namespace Twui
                     IsXHost(uri.Host) &&
                     _injectScript != null)
                 {
+                    _injectScript =
+                        await BuildInjectScriptAsync();
                     await _web.ExecuteScriptAsync(_injectScript);
                     Log("native: injected (loaded)");
                 }
@@ -2781,6 +3511,12 @@ namespace Twui
                     _web.CoreWebView2 != null)
                 {
                     _ = _web.ExecuteScriptAsync(
+                        "window.__twuiSetNav && window.__twuiSetNav(" + _appSettings.NavSpacing + ");" + "window.__twuiSetFont && " +
+                        "window.__twuiSetFont('" +
+                        _appSettings.FontFamily
+                            .Replace("'", "") +
+                        "')");
+                    _ = _web.ExecuteScriptAsync(
                         "window.__twuiSetViewerEnabled " +
                         "&& window." +
                         "__twuiSetViewerEnabled(" +
@@ -2790,6 +3526,19 @@ namespace Twui
                 }
             }
             catch { /* page not ready */ }
+            // The bookmarks feature toggles live
+            // too: title bar button plus the
+            // page-side folder buttons.
+            try
+            {
+                if (_bookmarksBtn != null)
+                {
+                    _bookmarksBtn.Visible =
+                        _appSettings.LocalBookmarks;
+                }
+                PushBookmarkState();
+            }
+            catch { /* not ready yet */ }
         }
 
         // Suspend the WebView while the window
@@ -3163,6 +3912,7 @@ namespace Twui
                         new SettingsForm(LoadMetaRoot());
                 }
                 var cfg = await ReadConfigAsync();
+                _settingsForm.PresetDir = _stateDir;
                 _settingsForm.SetConfig(cfg);
                 // Changes are applied live while the
                 // window is open (like the official
@@ -3248,6 +3998,16 @@ namespace Twui
                                     _settingsBtn.Text =
                                         Loc.T("設定");
                                 }
+                                if (_bookmarksBtn
+                                    != null)
+                                {
+                                    _bookmarksBtn.Text =
+                                        Loc.T(
+                                        "ブックマーク");
+                                }
+                                // The popup strings
+                                // ride the state.
+                                PushBookmarkState();
                                 if (_preferencesForm
                                     != null)
                                 {
@@ -3329,6 +4089,37 @@ namespace Twui
                                         // cosmetic.
                                     }
                                 }
+                                if (_bookmarksBtn
+                                    != null)
+                                {
+                                    try
+                                    {
+                                        var folderBmp =
+                                            BookmarkStore
+                                            .FolderBitmap(
+                                                Theme
+                                                .Accent);
+                                        ((RoundButton)
+                                            _bookmarksBtn)
+                                            .GlyphImage =
+                                            new Bitmap(
+                                                folderBmp,
+                                                new Size(
+                                                    18,
+                                                    18));
+                                        _bookmarksBtn
+                                            .Invalidate();
+                                    }
+                                    catch
+                                    {
+                                        // Glyph is
+                                        // cosmetic.
+                                    }
+                                }
+                                // Button highlights
+                                // and the popup use
+                                // the accent too.
+                                PushBookmarkState();
                                 if (_preferencesForm
                                     != null)
                                 {
@@ -3374,7 +4165,14 @@ namespace Twui
                         .SetOverlayStyle(true);
                     _preferencesForm.SetSizePreset(
                         _appSettings.PrefsSize);
-                    ShowShade();
+                    ShowShade(() =>
+                    {
+                        if (_preferencesForm !=
+                            null)
+                        {
+                            _preferencesForm.Hide();
+                        }
+                    });
                     // Centered on this window,
                     // growing from 94% as it
                     // appears (an instant cut felt
@@ -3417,16 +4215,36 @@ namespace Twui
         private double _shadeTo;
         private int _shadeT0;
         private int _shadeDur;
+        private Action _shadeDismiss;
 
-        private void ShowShade()
+        // The shade covers the main window
+        // only: a maximized window's rect
+        // overhangs the screen by the frame
+        // thickness, and the shade used to
+        // spill that much onto neighbouring
+        // windows/monitors.
+        private Rectangle ShadeBounds()
         {
+            var screen = Screen
+                .FromControl(this).Bounds;
+            var rect = Rectangle.Intersect(
+                Bounds, screen);
+            return rect.Width > 0 &&
+                rect.Height > 0
+                ? rect : Bounds;
+        }
+
+        private void ShowShade(Action dismiss,
+            int fadeMs = 450)
+        {
+            _shadeDismiss = dismiss;
             if (_shade != null)
             {
                 // Reopening during the fade-out:
                 // reuse the same shade and fade
                 // back in.
-                _shade.Bounds = Bounds;
-                FadeShade(0.6, 380);
+                _shade.Bounds = ShadeBounds();
+                FadeShade(0.6, fadeMs);
                 return;
             }
             _shade = new Form
@@ -3435,27 +4253,27 @@ namespace Twui
                     FormBorderStyle.None,
                 StartPosition =
                     FormStartPosition.Manual,
-                Bounds = Bounds,
+                Bounds = ShadeBounds(),
                 BackColor = Color.Black,
                 Opacity = 0,
                 ShowInTaskbar = false,
             };
             _shade.Click += (s, e) =>
             {
-                if (_preferencesForm != null)
+                if (_shadeDismiss != null)
                 {
-                    _preferencesForm.Hide();
+                    _shadeDismiss();
                 }
                 else
                 {
-                    // No preferences to dismiss:
-                    // never leave an orphaned shade
+                    // Nothing to dismiss: never
+                    // leave an orphaned shade
                     // covering the window.
                     CloseShadeNow();
                 }
             };
             _shade.Show(this);
-            FadeShade(0.6, 380);
+            FadeShade(0.6, fadeMs);
         }
 
         private void FadeShade(
@@ -3484,8 +4302,10 @@ namespace Twui
                         (Environment.TickCount -
                             _shadeT0) /
                             (double)_shadeDur);
-                    double ease =
-                        1 - Math.Pow(1 - t, 3);
+                    double ease = t < 0.5
+                        ? 2 * t * t
+                        : 1 - Math.Pow(
+                            -2 * t + 2, 2) / 2;
                     _shade.Opacity = _shadeFrom +
                         (_shadeTo - _shadeFrom) *
                             ease;
@@ -3785,7 +4605,7 @@ namespace Twui
                 bodyName = "clean (fallback)";
             }
             Log("native: inject body = " + bodyName);
-            string extra = ReadAsset("extra.js");
+            string extra = ReadAsset("extra.js").Replace("__TWUI_FONT__", _appSettings.FontFamily.Replace("\"", "")).Replace("__TWUI_NAV__", _appSettings.NavSpacing.ToString());
 
             var sb = new StringBuilder();
             sb.Append("(function () {\n");
@@ -3828,6 +4648,20 @@ namespace Twui
             sb.Append("  try {\n");
             sb.Append(viewer);
             sb.Append("\n  } catch (e) { rep('viewer-error', e); }\n");
+            // Local bookmark folders, with the
+            // current state baked in (the host
+            // re-pushes it after every change).
+            string bookmarks =
+                ReadAsset("bookmarks.js");
+            sb.Append(
+                "  window.__twuiBookmarkState = ");
+            sb.Append(_bookmarkStore.StateJson(
+                _appSettings != null &&
+                _appSettings.LocalBookmarks));
+            sb.Append(";\n");
+            sb.Append("  try {\n");
+            sb.Append(bookmarks);
+            sb.Append("\n  } catch (e) { rep('bookmarks-error', e); }\n");
             // Ctrl+, opens the host's settings dialog.
             sb.Append("  window.addEventListener('keydown',\n");
             sb.Append("    function (e) {\n");
@@ -4399,12 +5233,12 @@ namespace Twui
             }
             var fg = ForeColor;
             float unit = Math.Min(Width, Height);
-            float r = unit * 0.235f;
+            float r = unit * 0.30f;
             g.TranslateTransform(
                 Width / 2f, Height / 2f);
             g.RotateTransform(_angle);
             using (var pen = new Pen(fg,
-                unit * 0.055f))
+                unit * 0.07f))
             {
                 pen.StartCap =
                     System.Drawing.Drawing2D
@@ -4415,46 +5249,34 @@ namespace Twui
                 pen.LineJoin =
                     System.Drawing.Drawing2D
                         .LineJoin.Round;
-                // The arc: from the tail on
-                // the right (40°) clockwise
-                // through the bottom, the
-                // left and the top, ending
-                // where the head sits (300°).
+                // Refresh: two arcs.
                 g.DrawArc(pen, -r, -r,
-                    r * 2, r * 2, 40, 260);
-                // The head: an open chevron
-                // at the arc's end. Its lower
-                // wing runs back along the
-                // tangent THROUGH the arc's
-                // end point, so head and arc
-                // meet as one stroke; the
-                // upper wing splays back over
-                // the top.
-                double th = 300 * Math.PI / 180;
-                float px = (float)(r *
-                    Math.Cos(th));
-                float py = (float)(r *
-                    Math.Sin(th));
-                float tx = (float)(-Math.Sin(th));
-                float ty = (float)(Math.Cos(th));
-                var tip = new PointF(
-                    px + tx * r * 0.38f,
-                    py + ty * r * 0.38f);
-                var wBack = new PointF(
-                    px - tx * r * 0.32f,
-                    py - ty * r * 0.32f);
-                double topAng =
-                    Math.Atan2(ty, tx) +
-                    140 * Math.PI / 180;
-                var wTop = new PointF(
-                    tip.X + (float)(
-                        Math.Cos(topAng) *
-                        r * 0.60f),
-                    tip.Y + (float)(
-                        Math.Sin(topAng) *
-                        r * 0.60f));
-                g.DrawLines(pen,
-                    new[] { wTop, tip, wBack });
+                    r * 2, r * 2, 195, 115);
+                g.DrawArc(pen, -r, -r,
+                    r * 2, r * 2, 15, 115);
+                float ah = r * 0.5f;
+                // Head at top-right, pointing down.
+                float hx = (float)(r *
+                    Math.Cos(-20 * Math.PI / 180));
+                float hy = (float)(r *
+                    Math.Sin(-20 * Math.PI / 180));
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(hx - ah, hy),
+                    new PointF(hx, hy),
+                    new PointF(hx, hy - ah),
+                });
+                // Head at bottom-left, pointing up.
+                float lx = (float)(r *
+                    Math.Cos(160 * Math.PI / 180));
+                float ly = (float)(r *
+                    Math.Sin(160 * Math.PI / 180));
+                g.DrawLines(pen, new[]
+                {
+                    new PointF(lx + ah, ly),
+                    new PointF(lx, ly),
+                    new PointF(lx, ly + ah),
+                });
             }
             g.ResetTransform();
         }

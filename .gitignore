@@ -19,3 +19,5 @@ __pycache__/
 
 # github snapshot sync records
 *.muse-github-snapshot-sync.json
+node_modules/
+test-results/

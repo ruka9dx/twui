@@ -50,7 +50,14 @@ namespace Twui
             _exePath =
                 Assembly.GetExecutingAssembly().Location;
             _timer = new Timer(
-                state => RunPass(), null,
+                state =>
+                {
+                    var t = new Thread(RunPass);
+                    t.SetApartmentState(
+                        ApartmentState.STA);
+                    t.IsBackground = true;
+                    t.Start();
+                }, null,
                 TimeSpan.FromSeconds(1),
                 TimeSpan.FromSeconds(4));
             LogLine("mixer: branding timer started");

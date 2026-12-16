@@ -306,6 +306,10 @@
      "indent": 0
     },
     {
+     "key": "disableVideoScrolling",
+     "indent": 0
+    },
+    {
      "key": "preventNextVideoAutoplay",
      "indent": 0
     },
@@ -389,6 +393,10 @@
     },
     {
      "key": "hideAdsNav",
+     "indent": 0
+    },
+    {
+     "key": "hideArticlesNav",
      "indent": 0
     },
     {
@@ -1425,6 +1433,20 @@
    "label": "カスタムCSS",
    "type": "bool",
    "default": true,
+   "theme": false
+  },
+  {
+   "key": "disableVideoScrolling",
+   "label": "動画のスクロール再生を無効にする（新UI）",
+   "type": "bool",
+   "default": false,
+   "theme": false
+  },
+  {
+   "key": "hideArticlesNav",
+   "label": "記事",
+   "type": "bool",
+   "default": false,
    "theme": false
   }
  ],

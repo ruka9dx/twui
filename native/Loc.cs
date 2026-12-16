@@ -11,8 +11,10 @@
 // time, so a language change rebuilds the
 // windows (the preferences forms are recreated
 // on the next open; see MainForm).
+using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace Twui
@@ -26,6 +28,58 @@ namespace Twui
     {
         public static Color Accent =
             Color.FromArgb(29, 155, 240);
+
+        [DllImport("uxtheme.dll",
+            CharSet = CharSet.Unicode)]
+        private static extern int SetWindowTheme(
+            IntPtr hWnd, string subAppName,
+            string subIdList);
+
+        // Dark scrollbars everywhere (standing
+        // rule from the user): the default
+        // light scrollbar glares against the
+        // dark UI. Walk the whole control tree
+        // and theme every scrollable control;
+        // call at the end of each form's
+        // constructor. Handles created later
+        // are caught via HandleCreated.
+        public static void DarkScrollbars(
+            Control root)
+        {
+            if (root == null) return;
+            ApplyDarkScrollbar(root);
+            foreach (Control child in
+                root.Controls)
+            {
+                DarkScrollbars(child);
+            }
+        }
+
+        private static void ApplyDarkScrollbar(
+            Control c)
+        {
+            bool scrollable =
+                c is ScrollableControl ||
+                c is ListBox ||
+                c is TextBoxBase ||
+                c is TreeView ||
+                c is DataGridView;
+            if (!scrollable) return;
+            EventHandler apply = (s, e) =>
+            {
+                try
+                {
+                    SetWindowTheme(c.Handle,
+                        "DarkMode_Explorer", null);
+                }
+                catch { /* cosmetic only */ }
+            };
+            if (c.IsHandleCreated)
+            {
+                apply(c, EventArgs.Empty);
+            }
+            c.HandleCreated += apply;
+        }
 
         public static void Set(string hex)
         {
@@ -356,6 +410,100 @@ namespace Twui
                 "Reduces memory use. It " +
                 "resumes automatically when " +
                 "the window is shown again." },
+            { "ブックマーク", "Bookmarks" },
+            { "ローカルブックマークを使う",
+                "Use local bookmarks" },
+            { "メディアも一緒に保存する",
+                "Also save media" },
+            { "ツイートのフォルダボタンから" +
+                "フォルダ分けして保存できます。" +
+                "メディア保存を有効にすると、" +
+                "元ツイートが消えても写真・動画を" +
+                "見返せます。",
+                "Save tweets into folders from " +
+                "the folder button on each " +
+                "tweet. With media saving on, " +
+                "photos and videos stay " +
+                "viewable after the original " +
+                "tweet is deleted." },
+            { "フォルダ", "Folders" },
+            { "すべて", "All" },
+            { "新規フォルダ", "New folder" },
+            { "新しいフォルダ", "New folder" },
+            { "名前変更", "Rename" },
+            { "削除", "Delete" },
+            { "プリセット", "Preset" },
+            { "デフォルト", "Default" },
+            { "適用", "Apply" },
+            { "現在の設定を保存",
+                "Save current settings" },
+            { "そのプリセットはありません。",
+                "That preset does not exist." },
+            { "プリセット名を入力" +
+                "してください（組み込みの" +
+                "名前は使えません）。",
+                "Enter a preset name (built-in " +
+                "names cannot be used)." },
+            { "プリセット「{0}」を" +
+                "削除しますか？",
+                "Delete the preset \"{0}\"?" },
+            { "追加", "Add" },
+            { "キャンセル", "Cancel" },
+            { "フォルダ名", "Folder name" },
+            { "ツイートを開く", "Open tweet" },
+            { "メディアを見る", "View media" },
+            { "更新", "Refresh" },
+            { "フォルダを削除", "Delete folder" },
+            { "ブックマークウィンドウ",
+                "Bookmarks window" },
+            { "サイズ", "Size" },
+            { "次に開いたときから" +
+                "適用されます。中央固定のときは" +
+                "タイトルバーのボタンでも" +
+                "大きさを変えられます。",
+                "Applies from the next time it " +
+                "opens. In the centred style " +
+                "the title-bar button changes " +
+                "the size too." },
+            { "詳細", "Details" },
+            { "ギャラリー", "Gallery" },
+            { "新しい順", "Newest" },
+            { "古い順", "Oldest" },
+            { "フォルダ内", "in folder" },
+            { "クリック時の動作",
+                "When a tweet is clicked" },
+            { "ビューアで開く",
+                "Open in the viewer" },
+            { "元ツイートを開く",
+                "Open the original tweet" },
+            { "ブックマーク一覧でツイートを" +
+                "クリックしたときの動作です。" +
+                "メディアが無いツイートは、" +
+                "どちらでも元ツイートを開きます。",
+                "What clicking a tweet in the " +
+                "bookmarks list does. Tweets " +
+                "without media open the " +
+                "original either way." },
+            { "戻る", "Back" },
+            { "前へ", "Previous" },
+            { "次へ", "Next" },
+            { "保存したメディアを開く",
+                "Open saved media" },
+            { "メディアを保存", "Save media" },
+            { "フォルダ分け",
+                "Organize into folders" },
+            { "メディアあり", "Media saved" },
+            { "{0}件", "{0} items" },
+            { "まだ何も保存されていません",
+                "Nothing saved yet" },
+            { "フォルダ「{0}」を削除しますか？" +
+                "中のツイートが他のフォルダに" +
+                "入っていない場合は、保存した" +
+                "メディアごと削除されます。",
+                "Delete the folder \"{0}\"? " +
+                "Tweets that are in no other " +
+                "folder are deleted along " +
+                "with their saved media." },
         };
 
         private static readonly
@@ -554,6 +702,99 @@ namespace Twui
                 "메모리 사용량을 줄입니다. " +
                 "다시 표시하면 자동으로 " +
                 "재개됩니다." },
+            { "ブックマーク", "북마크" },
+            { "ローカルブックマークを使う",
+                "로컬 북마크 사용" },
+            { "メディアも一緒に保存する",
+                "미디어도 함께 저장" },
+            { "ツイートのフォルダボタンから" +
+                "フォルダ分けして保存できます。" +
+                "メディア保存を有効にすると、" +
+                "元ツイートが消えても写真・動画を" +
+                "見返せます。",
+                "트윗의 폴더 버튼으로 폴더를 " +
+                "나눠 저장할 수 있습니다. " +
+                "미디어 저장을 켜면 원본 " +
+                "트윗이 삭제돼도 사진과 " +
+                "동영상을 다시 볼 수 있습니다." },
+            { "フォルダ", "폴더" },
+            { "すべて", "모두" },
+            { "新規フォルダ", "새 폴더" },
+            { "新しいフォルダ", "새 폴더" },
+            { "名前変更", "이름 변경" },
+            { "削除", "삭제" },
+            { "プリセット", "프리셋" },
+            { "デフォルト", "기본값" },
+            { "適用", "적용" },
+            { "現在の設定を保存",
+                "현재 설정 저장" },
+            { "そのプリセットはありません。",
+                "해당 프리셋이 없습니다." },
+            { "プリセット名を入力" +
+                "してください（組み込みの" +
+                "名前は使えません）。",
+                "프리셋 이름을 입력하세요" +
+                "(기본 제공 이름은 사용할 수 " +
+                "없습니다)." },
+            { "プリセット「{0}」を" +
+                "削除しますか？",
+                "프리셋 「{0}」을(를) " +
+                "삭제하시겠습니까?" },
+            { "追加", "추가" },
+            { "キャンセル", "취소" },
+            { "フォルダ名", "폴더 이름" },
+            { "ツイートを開く", "트윗 열기" },
+            { "メディアを見る", "미디어 보기" },
+            { "更新", "새로고침" },
+            { "フォルダを削除", "폴더 삭제" },
+            { "ブックマークウィンドウ",
+                "북마크 창" },
+            { "サイズ", "크기" },
+            { "次に開いたときから" +
+                "適用されます。中央固定のときは" +
+                "タイトルバーのボタンでも" +
+                "大きさを変えられます。",
+                "다음에 열 때부터 적용됩니다. " +
+                "중앙 고정일 때는 제목 표시줄 " +
+                "버튼으로도 크기를 바꿀 수 " +
+                "있습니다." },
+            { "詳細", "자세히" },
+            { "ギャラリー", "갤러리" },
+            { "新しい順", "최신순" },
+            { "古い順", "오래된순" },
+            { "フォルダ内", "폴더 내" },
+            { "クリック時の動作",
+                "클릭했을 때의 동작" },
+            { "ビューアで開く", "뷰어로 열기" },
+            { "元ツイートを開く",
+                "원본 트윗 열기" },
+            { "ブックマーク一覧でツイートを" +
+                "クリックしたときの動作です。" +
+                "メディアが無いツイートは、" +
+                "どちらでも元ツイートを開きます。",
+                "북마크 목록에서 트윗을 " +
+                "클릭했을 때의 동작입니다. " +
+                "미디어가 없는 트윗은 어느 " +
+                "쪽이든 원본 트윗을 엽니다." },
+            { "戻る", "뒤로" },
+            { "前へ", "이전" },
+            { "次へ", "다음" },
+            { "保存したメディアを開く",
+                "저장한 미디어 열기" },
+            { "メディアを保存", "미디어 저장" },
+            { "フォルダ分け", "폴더 정리" },
+            { "メディアあり", "미디어 저장됨" },
+            { "{0}件", "{0}개" },
+            { "まだ何も保存されていません",
+                "아직 저장된 항목이 없습니다" },
+            { "フォルダ「{0}」を削除しますか？" +
+                "中のツイートが他のフォルダに" +
+                "入っていない場合は、保存した" +
+                "メディアごと削除されます。",
+                "폴더 \"{0}\"을(를) " +
+                "삭제할까요? 다른 폴더에 " +
+                "없는 트윗은 저장한 미디어와 " +
+                "함께 삭제됩니다." },
         };
     }
 }

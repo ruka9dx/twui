@@ -66,7 +66,7 @@ CPT の初期設定として使わせたいエクスポートJSONがあれば、
 - 起動直後、プロファイルにセッションが無くて
   `cookies.json`（旧TUIログイン）がある場合だけ、
   公式の CookieManager API でセッションを引き継ぐ
-- CPT は公式リリース v4.99.7 の script.js を初回に
+- CPT は公式リリース v4.99.8 の script.js を初回に
   取得して `%LOCALAPPDATA%\twui\cpt` にキャッシュし、
   document start で注入する。取得できない場合は簡易
   シンプル化にフォールバック

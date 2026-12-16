@@ -42,6 +42,8 @@ namespace Twui
 
         public AboutForm()
         {
+            Load += (s, e) =>
+                Theme.DarkScrollbars(this);
             Text = Loc.T("バージョン情報");
             ClientSize = new Size(440, 322);
             StartPosition =
@@ -150,7 +152,7 @@ namespace Twui
             Controls.Add(MakeLine(
                 Loc.T("開発: ruka9dx"), 92));
             Controls.Add(MakeLine(
-                "Control Panel for Twitter v4.99.7 " +
+                "Control Panel for Twitter v4.99.8 " +
                 "© insin (MIT License)", 118));
             Controls.Add(MakeLink(
                 "github.com/insin/" +

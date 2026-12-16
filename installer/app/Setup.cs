@@ -435,6 +435,47 @@ namespace TwuiSetup
 
     public sealed class SetupForm : Form
     {
+        [DllImport("uxtheme.dll",
+            CharSet = CharSet.Unicode)]
+        private static extern int SetWindowTheme(
+            IntPtr hWnd, string subAppName,
+            string subIdList);
+
+        private static void DarkScrollbars(
+            Control root)
+        {
+            if (root == null) return;
+            bool scrollable =
+                root is ScrollableControl ||
+                root is ListBox ||
+                root is TextBoxBase ||
+                root is TreeView ||
+                root is DataGridView;
+            if (scrollable)
+            {
+                EventHandler apply = (s, e) =>
+                {
+                    try
+                    {
+                        SetWindowTheme(root.Handle,
+                            "DarkMode_Explorer",
+                            null);
+                    }
+                    catch { /* cosmetic only */ }
+                };
+                if (root.IsHandleCreated)
+                {
+                    apply(root, EventArgs.Empty);
+                }
+                root.HandleCreated += apply;
+            }
+            foreach (Control child in
+                root.Controls)
+            {
+                DarkScrollbars(child);
+            }
+        }
+
         private readonly bool _uninstall;
         private string _installDir;
         private readonly string _defaultDir;
@@ -464,6 +505,9 @@ namespace TwuiSetup
 
         public SetupForm(bool uninstall)
         {
+            // Dark scrollbars everywhere, same
+            // standing rule as the app.
+            Load += (s, e) => DarkScrollbars(this);
             _uninstall = uninstall;
             _defaultDir = Path.Combine(
                 Environment.GetFolderPath(
