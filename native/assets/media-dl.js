@@ -129,6 +129,11 @@
   function alignPitchOnce(group, btn, prev) {
     requestAnimationFrame(function () {
       try {
+        if (!btn.isConnected ||
+            !prev.isConnected ||
+            !group.contains(btn)) {
+          return;
+        }
         var pair = nativePair(group);
         if (!pair || !prev) return;
         var pitch = svgCenter(pair[1]) -
@@ -326,14 +331,29 @@
     var group = article.querySelector(
       '[role="group"]');
     if (!group) return;
-    if (article.getAttribute('data-twui-dl') &&
-        group.querySelector('.twui-dl-btn')) {
-      return;
-    }
+    var existing = article.querySelector(
+      '.twui-dl-btn');
+    // Articles are recycled by the virtualized
+    // timeline: a node that carried media (and
+    // our button) can become a text-only tweet,
+    // and vice versa. Re-decide on every scan
+    // instead of trusting data-twui-dl, or the
+    // download button rides along onto tweets
+    // with nothing to download.
     var hasMedia = article.querySelector(
       'img[src*="pbs.twimg.com/media"], video, ' +
       '[data-testid="tweetPhoto"]');
-    if (!hasMedia) return;
+    if (!hasMedia) {
+      if (existing && existing.parentNode) {
+        existing.parentNode.removeChild(existing);
+      }
+      article.removeAttribute('data-twui-dl');
+      return;
+    }
+    if (existing) {
+      article.setAttribute('data-twui-dl', '1');
+      return;
+    }
     article.setAttribute('data-twui-dl', '1');
     var btn = makeButton(group, 'twui-dl-btn',
       'メディアをダウンロード', ICON);
@@ -343,8 +363,14 @@
       ev.preventDefault();
       ev.stopPropagation();
       paintBtn(btn, 'rgb(29,155,240)');
+      var token = (btn.__twuiPaintToken || 0) + 1;
+      btn.__twuiPaintToken = token;
       setTimeout(function () {
-        paintBtn(btn, 'rgb(113,118,123)');
+        // Only the latest click's timer may
+        // clear the highlight.
+        if (btn.__twuiPaintToken === token) {
+          paintBtn(btn, 'rgb(113,118,123)');
+        }
       }, 1200);
       // Post at once: the host resolves the media
       // (sniffer cache, then its own syndication
@@ -379,25 +405,66 @@
     if (pair) alignPitch(group, btn, pair[1]);
   }
 
+  var SELECTOR = 'article[data-testid="tweet"]';
   function scan() {
-    var arts = document.querySelectorAll(
-      'article[data-testid="tweet"]');
+    var arts = document.querySelectorAll(SELECTOR);
     for (var i = 0; i < arts.length; i++) {
       try { addButton(arts[i]); } catch (e) {}
     }
   }
 
+  // Mutation cost: queue only the articles a
+  // mutation touched (deduped), instead of
+  // rescanning every article in the timeline
+  // 250ms after any DOM change anywhere.
+  var pending = new Set();
   var queued = false;
-  function queueScan() {
+  function queueNode(node) {
+    if (!node || node.nodeType !== 1) return;
+    var article = node.matches &&
+        node.matches(SELECTOR)
+      ? node
+      : node.closest
+        ? node.closest(SELECTOR)
+        : null;
+    if (article) {
+      pending.add(article);
+      return;
+    }
+    if (!node.querySelectorAll) return;
+    var nested = node.querySelectorAll(SELECTOR);
+    for (var i = 0; i < nested.length; i++) {
+      pending.add(nested[i]);
+    }
+  }
+  function queueScan(records) {
+    for (var i = 0; i < records.length; i++) {
+      queueNode(records[i].target);
+      var added = records[i].addedNodes;
+      for (var j = 0; j < added.length; j++) {
+        queueNode(added[j]);
+      }
+    }
     if (queued) return;
     queued = true;
     setTimeout(function () {
       queued = false;
-      scan();
+      var list = Array.from(pending);
+      pending.clear();
+      for (var k = 0; k < list.length; k++) {
+        if (list[k].isConnected) {
+          try { addButton(list[k]); } catch (e) {}
+        }
+      }
     }, 250);
   }
 
   scan();
   new MutationObserver(queueScan).observe(
     document, { childList: true, subtree: true });
+  // Fallback for nodes recycled without any
+  // child mutation (same shape as bookmarks).
+  setInterval(function () {
+    if (!document.hidden) scan();
+  }, 3000);
 })();

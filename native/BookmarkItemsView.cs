@@ -199,6 +199,13 @@ namespace Twui
                 _fieldBrush.Dispose();
                 _deleteBrush.Dispose();
                 _authorFont.Dispose();
+                // Drop the text cache and item
+                // references; Font itself belongs
+                // to the parent form and is not
+                // disposed here.
+                _itemText.Clear();
+                _items = new List<BookmarkItem>();
+                ViewportChanged = null;
             }
             base.Dispose(disposing);
         }
@@ -273,7 +280,12 @@ namespace Twui
             Rectangle bounds)
         {
             Image image = _imageFor(item);
-            if (image == null) return;
+            if (image == null ||
+                image.Width <= 0 ||
+                image.Height <= 0)
+            {
+                return;
+            }
 
             float scale = Math.Min(
                 (float)bounds.Width / image.Width,
@@ -399,6 +411,8 @@ namespace Twui
                 date = added.ToString("yyyy/MM/dd HH:mm");
             }
             string author = "@" + (item.Author ?? "");
+            int mediaCount = item.Media == null
+                ? 0 : item.Media.Count;
             text = new ItemText
             {
                 Author = author,
@@ -406,13 +420,16 @@ namespace Twui
                     author, _authorFont,
                     Size.Empty, TextFormatFlags.NoPadding).Width,
                 GalleryAuthor = author +
-                    (item.Media.Count > 1
-                        ? "  " + item.Media.Count
+                    (mediaCount > 1
+                        ? "  " + mediaCount
                         : ""),
                 Date = date,
                 Tags = string.Join(
-                    "  ", item.Folders.ToArray()) +
-                    (item.Media.Count > 0
+                    "  ",
+                    item.Folders == null
+                        ? new string[0]
+                        : item.Folders.ToArray()) +
+                    (mediaCount > 0
                         ? "   " + Loc.T("メディアあり")
                         : ""),
             };

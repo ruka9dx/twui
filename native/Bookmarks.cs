@@ -64,76 +64,210 @@ namespace Twui
 
         private const string FileName =
             "bookmarks.json";
+        private const string BackupFileName =
+            "bookmarks.json.bak";
+
+        // One lock for every store instance:
+        // saves arrive from the UI thread and
+        // from the background media download,
+        // and a save serializing while another
+        // thread mutates the lists could write
+        // a torn file. Monitor is reentrant, so
+        // the locked wrappers below may call
+        // each other. (Callers that read Folders
+        // / Items directly still do so on the UI
+        // thread, where mutations also happen.)
+        private static readonly object Sync =
+            new object();
 
         public static BookmarkStore Load(
             string stateDir)
         {
+            lock (Sync)
+            {
+                var store = TryLoad(Path.Combine(
+                    stateDir, FileName));
+                if (store != null) return store;
+                store = TryLoad(Path.Combine(
+                    stateDir, BackupFileName));
+                if (store == null)
+                {
+                    return new BookmarkStore();
+                }
+                // The primary file is missing or
+                // corrupt but the backup read
+                // fine: restore the primary now,
+                // otherwise the next Save would
+                // move the corrupt primary over
+                // the good backup.
+                try
+                {
+                    File.Copy(
+                        Path.Combine(stateDir,
+                            BackupFileName),
+                        Path.Combine(stateDir,
+                            FileName),
+                        true);
+                }
+                catch { /* backup still there */ }
+                return store;
+            }
+        }
+
+        private static BookmarkStore TryLoad(
+            string path)
+        {
             try
             {
-                string path = Path.Combine(
-                    stateDir, FileName);
-                if (File.Exists(path))
+                if (!File.Exists(path)) return null;
+                var ser =
+                    new JavaScriptSerializer
+                    {
+                        MaxJsonLength =
+                            int.MaxValue,
+                    };
+                var store = ser
+                    .Deserialize<BookmarkStore>(
+                        File.ReadAllText(path));
+                if (store == null) return null;
+                if (store.Folders == null)
                 {
+                    store.Folders =
+                        new List<string>();
+                }
+                if (store.Items == null)
+                {
+                    store.Items = new
+                        List<BookmarkItem>();
+                }
+                // A stray null entry must not
+                // make the whole file unreadable
+                // (that used to mean "start
+                // empty" and lose everything).
+                store.Folders.RemoveAll(
+                    f => f == null);
+                store.Items.RemoveAll(
+                    i => i == null);
+                foreach (var item in store.Items)
+                {
+                    if (item.Folders == null)
+                    {
+                        item.Folders = new
+                            List<string>();
+                    }
+                    if (item.Media == null)
+                    {
+                        item.Media = new
+                            List<string>();
+                    }
+                    item.Folders.RemoveAll(
+                        f => f == null);
+                    item.Media.RemoveAll(
+                        m => m == null);
+                }
+                return store;
+            }
+            catch { return null; }
+        }
+
+        // Atomic save: write a temp file in the
+        // same folder, flush it to disk, then
+        // swap it over bookmarks.json, keeping
+        // the previous file as bookmarks.json.bak.
+        // A crash or power loss mid-save can no
+        // longer truncate the only copy; Load
+        // falls back to the backup.
+        public void Save(string stateDir)
+        {
+            lock (Sync)
+            {
+                string tmp = null;
+                try
+                {
+                    Directory.CreateDirectory(
+                        stateDir);
                     var ser =
                         new JavaScriptSerializer
                         {
                             MaxJsonLength =
                                 int.MaxValue,
                         };
-                    var store = ser
-                        .Deserialize<BookmarkStore>(
-                            File.ReadAllText(path));
-                    if (store != null)
+                    string json =
+                        ser.Serialize(this);
+                    if (string.IsNullOrEmpty(json))
                     {
-                        if (store.Folders == null)
+                        return;
+                    }
+                    string path = Path.Combine(
+                        stateDir, FileName);
+                    string backup = Path.Combine(
+                        stateDir, BackupFileName);
+                    tmp = Path.Combine(stateDir,
+                        FileName + "." +
+                        Guid.NewGuid()
+                            .ToString("N") +
+                        ".tmp");
+                    using (var fs = new FileStream(
+                        tmp, FileMode.CreateNew,
+                        FileAccess.Write,
+                        FileShare.None))
+                    using (var writer =
+                        new StreamWriter(fs))
+                    {
+                        writer.Write(json);
+                        writer.Flush();
+                        fs.Flush(true);
+                    }
+                    if (File.Exists(path))
+                    {
+                        try
                         {
-                            store.Folders =
-                                new List<string>();
+                            File.Replace(
+                                tmp, path, backup);
                         }
-                        if (store.Items == null)
+                        catch
                         {
-                            store.Items = new
-                                List<BookmarkItem>();
+                            // Replace can be
+                            // refused while another
+                            // program holds the
+                            // file; keep the backup
+                            // first so a crash
+                            // mid-swap still leaves
+                            // a recoverable copy.
+                            File.Copy(path, backup,
+                                true);
+                            File.Delete(path);
+                            File.Move(tmp, path);
                         }
-                        foreach (var item in
-                            store.Items)
-                        {
-                            if (item.Folders == null)
-                            {
-                                item.Folders = new
-                                    List<string>();
-                            }
-                            if (item.Media == null)
-                            {
-                                item.Media = new
-                                    List<string>();
-                            }
-                        }
-                        return store;
+                    }
+                    else
+                    {
+                        File.Move(tmp, path);
+                    }
+                    tmp = null;
+                }
+                catch { /* previous file kept */ }
+                finally
+                {
+                    if (tmp != null)
+                    {
+                        try { File.Delete(tmp); }
+                        catch { /* inert leftover */ }
                     }
                 }
             }
-            catch { /* start empty */ }
-            return new BookmarkStore();
-        }
-
-        public void Save(string stateDir)
-        {
-            try
-            {
-                Directory.CreateDirectory(stateDir);
-                var ser = new JavaScriptSerializer
-                {
-                    MaxJsonLength = int.MaxValue,
-                };
-                File.WriteAllText(
-                    Path.Combine(stateDir, FileName),
-                    ser.Serialize(this));
-            }
-            catch { /* best-effort */ }
         }
 
         public BookmarkItem Find(string id)
+        {
+            lock (Sync)
+            {
+                return FindLocked(id);
+            }
+        }
+
+        private BookmarkItem FindLocked(
+            string id)
         {
             if (id == null) return null;
             foreach (var item in Items)
@@ -152,6 +286,19 @@ namespace Twui
         // deletes saved media for items that
         // vanish (see RemoveItem).
         public BookmarkItem SetMembership(
+            string id, string author, string text,
+            string image, string folder, bool on)
+        {
+            lock (Sync)
+            {
+                return SetMembershipLocked(
+                    id, author, text, image,
+                    folder, on);
+            }
+        }
+
+        private BookmarkItem
+            SetMembershipLocked(
             string id, string author, string text,
             string image, string folder, bool on)
         {
@@ -217,6 +364,15 @@ namespace Twui
 
         public bool CreateFolder(string name)
         {
+            lock (Sync)
+            {
+                return CreateFolderLocked(name);
+            }
+        }
+
+        private bool CreateFolderLocked(
+            string name)
+        {
             name = (name ?? "").Trim();
             if (name.Length == 0 ||
                 Folders.Contains(name))
@@ -228,6 +384,16 @@ namespace Twui
         }
 
         public bool RenameFolder(
+            string oldName, string newName)
+        {
+            lock (Sync)
+            {
+                return RenameFolderLocked(
+                    oldName, newName);
+            }
+        }
+
+        private bool RenameFolderLocked(
             string oldName, string newName)
         {
             newName = (newName ?? "").Trim();
@@ -259,6 +425,16 @@ namespace Twui
         public List<BookmarkItem> DeleteFolder(
             string name)
         {
+            lock (Sync)
+            {
+                return DeleteFolderLocked(name);
+            }
+        }
+
+        private List<BookmarkItem>
+            DeleteFolderLocked(
+            string name)
+        {
             var gone = new List<BookmarkItem>();
             Folders.Remove(name);
             for (int i = Items.Count - 1;
@@ -276,6 +452,15 @@ namespace Twui
 
         public BookmarkItem RemoveItem(string id)
         {
+            lock (Sync)
+            {
+                return RemoveItemLocked(id);
+            }
+        }
+
+        private BookmarkItem RemoveItemLocked(
+            string id)
+        {
             var item = Find(id);
             if (item != null)
             {
@@ -285,6 +470,14 @@ namespace Twui
         }
 
         public int CountIn(string folder)
+        {
+            lock (Sync)
+            {
+                return CountInLocked(folder);
+            }
+        }
+
+        private int CountInLocked(string folder)
         {
             if (folder == null) return Items.Count;
             int n = 0;
@@ -303,6 +496,15 @@ namespace Twui
         // accent and the popup's strings.
         public string StateJson(bool enabled)
         {
+            lock (Sync)
+            {
+                return StateJsonLocked(enabled);
+            }
+        }
+
+        private string StateJsonLocked(
+            bool enabled)
+        {
             var saved = new Dictionary<
                 string, List<string>>();
             foreach (var item in Items)
@@ -314,7 +516,8 @@ namespace Twui
                 string, object>
             {
                 { "enabled", enabled },
-                { "folders", Folders },
+                { "folders",
+                    new List<string>(Folders) },
                 { "saved", saved },
                 { "accent",
                     Theme.ToHex(Theme.Accent) },
@@ -445,6 +648,20 @@ namespace Twui
             _thumbImageOrder =
                 new Queue<KeyValuePair<BookmarkItem, Image>>();
         private const int MaxCachedThumbnails = 48;
+        // Thumbnail input caps: the remote URL
+        // comes from the page / bookmarks.json,
+        // so neither its byte size nor the
+        // decoded dimensions can be trusted
+        // (a small file can still expand to a
+        // huge bitmap).
+        private const long MaxThumbnailBytes =
+            16L * 1024 * 1024;
+        private const long MaxLocalThumbnailBytes =
+            32L * 1024 * 1024;
+        private const int MaxThumbnailDimension =
+            8192;
+        private const long MaxThumbnailPixels =
+            25L * 1000 * 1000;
         private BookmarkItem _activeThumbItem;
         private readonly ContextMenuStrip _itemMenu =
             new ContextMenuStrip();
@@ -463,6 +680,10 @@ namespace Twui
         private bool _overlay;
         private Rectangle _hostBounds;
         private bool _dialogOpen;
+        [DllImport("user32.dll")]
+        private static extern bool DestroyIcon(
+            IntPtr handle);
+
         [DllImport("user32.dll")]
         private static extern int GetWindowLong(
             IntPtr hwnd, int index);
@@ -547,6 +768,45 @@ namespace Twui
         // centre as a bitmap picture.
         private System.Windows.Forms.Timer
             _animTimer;
+        // Landing fallback for the scale
+        // animation; tracked so closing the
+        // window (or the first paint) can stop
+        // and dispose it instead of leaving it
+        // to fire into a closed form.
+        private System.Windows.Forms.Timer
+            _landFallback;
+        // True from ShowOverlay until the
+        // window has landed; a second
+        // ShowOverlay in that window used to
+        // overwrite (and leak) the scale form
+        // and bitmap of the first.
+        private bool _animating;
+        // Set on closing/dispose: animation
+        // ticks, landing handlers and pending
+        // thumbnail/viewer work check it before
+        // touching the form.
+        private bool _closed;
+        private bool _cleanedUp;
+        private bool _thumbSemaphoreDisposed;
+        // Loads actually running (a cancelled
+        // load may still be unwinding after
+        // _thumbLoadInProgress was reset);
+        // cleanup defers disposing the CTS /
+        // semaphore until this reaches zero.
+        private int _thumbLoadsInFlight;
+        // Fonts and the form icon created here
+        // are not disposed by WinForms; they
+        // are owned and disposed in
+        // CleanupResources.
+        private readonly List<Font> _ownedFonts =
+            new List<Font>();
+        private Icon _formIcon;
+
+        private Font OwnFont(Font font)
+        {
+            _ownedFonts.Add(font);
+            return font;
+        }
         private Rectangle _animStart;
         private Rectangle _animFinal;
         private int _animT0;
@@ -583,6 +843,11 @@ namespace Twui
             _viewerEntries =
                 new List<ViewerEntry>();
         private int _viewerPos;
+        // Bumped when the viewer opens/closes
+        // so a slow WebView2 init cannot show
+        // media after the viewer (or window)
+        // was already closed.
+        private int _viewerGeneration;
         // Items currently shown (folder +
         // search applied), newest first.
         private List<BookmarkItem> _shownItems =
@@ -664,27 +929,11 @@ namespace Twui
                 LoadVisibleThumbs();
             };
             FormClosed += (s, e) =>
-            {
-                _searchTimer.Stop();
-                _searchTimer.Dispose();
-                _thumbLoadTimer.Stop();
-                _thumbLoadTimer.Dispose();
-                _itemMenu.Dispose();
-                _thumbGeneration++;
-                _thumbLoadInProgress = false;
-                _thumbCancellation.Cancel();
-                foreach (var image in _thumbImages.Values)
-                {
-                    image.Dispose();
-                }
-                _thumbImages.Clear();
-                _thumbImageSources.Clear();
-                _thumbImageOrder.Clear();
-                _thumbFailed.Clear();
-            };
+                CleanupResources();
             _thumbLoadTimer.Interval = 500;
             _thumbLoadTimer.Tick += (s, e) =>
-                LoadNextVisibleThumb();
+                Observe(
+                    LoadNextVisibleThumbAsync());
             _itemMenu.BackColor = Card;
             _itemMenu.ForeColor = Color.White;
             _itemMenu.ShowImageMargin = false;
@@ -701,20 +950,45 @@ namespace Twui
             // edge — no visible frame rim.
             FormBorderStyle = FormBorderStyle.None;
             ClientSize = new Size(880, 600);
+            Resize += (s2, e2) => { using (var path = new System.Drawing.Drawing2D.GraphicsPath()) { int r = 16; path.AddArc(0, 0, r, r, 180, 90); path.AddArc(Width - r, 0, r, r, 270, 90); path.AddArc(Width - r, Height - r, r, r, 0, 90); path.AddArc(0, Height - r, r, r, 90, 90); path.CloseFigure(); Region = new Region(path); } };
             MinimumSize = new Size(640, 420);
             StartPosition =
                 FormStartPosition.CenterParent;
             BackColor = Bg;
             ForeColor = Color.White;
-            Font = new Font("Yu Gothic UI", 9f);
+            Font = OwnFont(
+                new Font("Yu Gothic UI", 9f));
             ShowInTaskbar = false;
             KeyPreview = true;
             DoubleBuffered = true;
             try
             {
-                Icon = Icon.FromHandle(
+                // FromHandle does not own the
+                // HICON and the source bitmap was
+                // never disposed: clone the icon,
+                // then destroy the handle and the
+                // bitmap. The clone is disposed
+                // in CleanupResources.
+                using (var bmp =
                     BookmarkStore.FolderBitmap(
-                        Theme.Accent).GetHicon());
+                        Theme.Accent))
+                {
+                    IntPtr hicon = bmp.GetHicon();
+                    try
+                    {
+                        using (var tmp =
+                            Icon.FromHandle(hicon))
+                        {
+                            _formIcon =
+                                (Icon)tmp.Clone();
+                        }
+                    }
+                    finally
+                    {
+                        DestroyIcon(hicon);
+                    }
+                }
+                Icon = _formIcon;
             }
             catch { /* icon is cosmetic */ }
             // Dark frame like the main window:
@@ -784,10 +1058,22 @@ namespace Twui
             };
             try
             {
-                titleIcon.Image = new Bitmap(
+                using (var source =
                     BookmarkStore.FolderBitmap(
-                        Theme.Accent),
-                    new Size(18, 18));
+                        Theme.Accent))
+                {
+                    titleIcon.Image = new Bitmap(
+                        source, new Size(18, 18));
+                }
+                // PictureBox does not dispose
+                // its Image.
+                titleIcon.Disposed += (s2, e2) =>
+                {
+                    if (titleIcon.Image != null)
+                    {
+                        titleIcon.Image.Dispose();
+                    }
+                };
             }
             catch { /* icon is cosmetic */ }
             _titleBar.Controls.Add(titleIcon);
@@ -803,7 +1089,7 @@ namespace Twui
             _titleClose = new Button
             {
                 Text = "✕",
-                Font = new Font("Yu Gothic UI", 10f),
+                Font = OwnFont(new Font("Yu Gothic UI", 10f)),
                 Dock = DockStyle.Right,
                 Width = 46,
                 FlatStyle = FlatStyle.Flat,
@@ -822,7 +1108,7 @@ namespace Twui
             _titleMax = new Button
             {
                 Text = "□",
-                Font = new Font("Yu Gothic UI", 10f),
+                Font = OwnFont(new Font("Yu Gothic UI", 10f)),
                 Dock = DockStyle.Right,
                 Width = 46,
                 FlatStyle = FlatStyle.Flat,
@@ -844,8 +1130,8 @@ namespace Twui
             _sizeBtn = new Button
             {
                 Text = Loc.T("中"),
-                Font = new Font(
-                    "Yu Gothic UI", 10f),
+                Font = OwnFont(new Font(
+                    "Yu Gothic UI", 10f)),
                 Dock = DockStyle.Right,
                 Width = 46,
                 FlatStyle = FlatStyle.Flat,
@@ -900,8 +1186,8 @@ namespace Twui
             var folderHead = new Label
             {
                 Text = Loc.T("フォルダ"),
-                Font = new Font(Font,
-                    FontStyle.Bold),
+                Font = OwnFont(new Font(Font,
+                    FontStyle.Bold)),
                 ForeColor = Color.White,
                 AutoSize = true,
                 Location = new Point(16, 14),
@@ -957,8 +1243,8 @@ namespace Twui
             };
             _header = new Label
             {
-                Font = new Font(Font,
-                    FontStyle.Bold),
+                Font = OwnFont(new Font(Font,
+                    FontStyle.Bold)),
                 ForeColor = Color.White,
                 AutoSize = true,
                 Location = new Point(16, 14),
@@ -1044,7 +1330,7 @@ namespace Twui
                 ForeColor = Color.White,
                 BackColor = Field,
                 BorderStyle = BorderStyle.None,
-                Font = new Font("Yu Gothic UI", 10f),
+                Font = OwnFont(new Font("Yu Gothic UI", 10f)),
                 Location = new Point(8, 6),
                 Size = new Size(624, 20),
                 Anchor = AnchorStyles.Top |
@@ -1383,8 +1669,8 @@ namespace Twui
             _viewerTitle = new Label
             {
                 ForeColor = Color.White,
-                Font = new Font(Font,
-                    FontStyle.Bold),
+                Font = OwnFont(new Font(Font,
+                    FontStyle.Bold)),
                 AutoSize = true,
                 Location = new Point(104, 11),
                 BackColor = Card,
@@ -1478,9 +1764,10 @@ namespace Twui
                 !string.IsNullOrEmpty(item.Image);
         }
 
-        private async void OpenViewer(
+        private async Task OpenViewerAsync(
             BookmarkItem item)
         {
+            int generation = ++_viewerGeneration;
             // Build the playlist from every
             // tweet in the current list, so
             // 前へ/次へ crosses tweet
@@ -1517,6 +1804,16 @@ namespace Twui
             _viewer.Visible = true;
             _viewer.BringToFront();
             await EnsureViewerWebViewAsync();
+            // Closed (or reopened for another
+            // item) while WebView2 was starting:
+            // do not show media into a viewer
+            // that is no longer wanted.
+            if (_closed || IsDisposed ||
+                generation != _viewerGeneration ||
+                !_viewer.Visible)
+            {
+                return;
+            }
             ShowViewerMedia();
         }
 
@@ -1528,8 +1825,10 @@ namespace Twui
             {
                 // bookmarks-media/<id>/<file>
                 // served via the virtual host.
-                string tail =
-                    rel.Replace('\\', '/');
+                // A crafted entry must not walk
+                // out of that folder ("../").
+                string tail = (rel ?? "")
+                    .Replace('\\', '/');
                 const string prefix =
                     "bookmarks-media/";
                 if (tail.StartsWith(prefix))
@@ -1537,19 +1836,29 @@ namespace Twui
                     tail = tail.Substring(
                         prefix.Length);
                 }
+                if (tail.Length == 0 ||
+                    tail.StartsWith("/") ||
+                    tail.Contains(".."))
+                {
+                    continue;
+                }
                 urls.Add(
-                    "https://twui-media/" + tail);
+                    "https://twui-media/" +
+                    Uri.EscapeUriString(tail));
             }
+            Uri imageUri;
             if (urls.Count == 0 &&
-                !string.IsNullOrEmpty(item.Image))
+                TryGetAllowedRemoteImageUri(
+                    item.Image, out imageUri))
             {
-                urls.Add(item.Image);
+                urls.Add(imageUri.AbsoluteUri);
             }
             return urls;
         }
 
         private void CloseViewer()
         {
+            _viewerGeneration++;
             _viewer.Visible = false;
             _viewerItem = null;
             try
@@ -1671,13 +1980,7 @@ namespace Twui
                 ? "<video src=\"" + safeUrl +
                   "\" controls autoplay></video>"
                 : "<img class=\"fit\" src=\"" +
-                  safeUrl + "\" onclick=\"" +
-                  "this.className=" +
-                  "this.className=='fit'" +
-                  "?'full':'fit';" +
-                  "document.body.style.display=" +
-                  "this.className=='fit'" +
-                  "?'flex':'block'\">";
+                  safeUrl + "\">";
             string html =
                 "<!doctype html><html><head>" +
                 "<meta charset=\"utf-8\"><style>" +
@@ -1686,7 +1989,7 @@ namespace Twui
                 "body{display:flex;" +
                 "align-items:center;" +
                 "justify-content:center;" +
-                "overflow:auto}" +
+                "overflow:auto;scrollbar-width:none}" +
                 "img.fit{max-width:100%;" +
                 "max-height:100%;" +
                 "cursor:zoom-in}" +
@@ -1694,6 +1997,7 @@ namespace Twui
                 "video{max-width:100%;" +
                 "max-height:100%;outline:none}" +
                 "</style></head><body>" + body +
+                "<script>var i=document.querySelector('img');if(i){var s=1,x=0,y=0,drag=null;function fit(){s=Math.min(innerWidth/i.naturalWidth,innerHeight/i.naturalHeight);x=(innerWidth-i.naturalWidth*s)/2;y=(innerHeight-i.naturalHeight*s)/2;draw();}function draw(){i.style.transform='translate('+x+'px,'+y+'px) scale('+s+')';}i.style.cssText='position:absolute;left:0;top:0;transform-origin:0 0;max-width:none;max-height:none;cursor:grab';document.body.style.overflow='hidden';i.onload=fit;if(i.complete)fit();addEventListener('wheel',function(e){e.preventDefault();var f=e.deltaY<0?1.1:0.9,ns=Math.min(8,Math.max(0.05,s*f));x=e.clientX-(e.clientX-x)*ns/s;y=e.clientY-(e.clientY-y)*ns/s;s=ns;draw();},{passive:false});i.draggable=false;addEventListener('dragstart',function(e){e.preventDefault();});addEventListener('pointerdown',function(e){if(e.button===1){e.preventDefault();fit();return;}e.preventDefault();drag={x:e.clientX-x,y:e.clientY-y};document.body.setPointerCapture&&document.body.setPointerCapture(e.pointerId);});addEventListener('pointermove',function(e){if(drag){x=e.clientX-drag.x;y=e.clientY-drag.y;draw();}});addEventListener('pointerup',function(){drag=null;});}</script>" +
                 "</body></html>";
             try
             {
@@ -1728,6 +2032,15 @@ namespace Twui
         public void ShowOverlay(
             Form owner, Rectangle hostBounds)
         {
+            // Already opening (or gone): a
+            // second call would overwrite the
+            // scale form/bitmap and leak them.
+            if (_closed || IsDisposed ||
+                _animating)
+            {
+                return;
+            }
+            _animating = true;
             _hostBounds = hostBounds;
             SetComposited(true);
             _animFinal = new Rectangle(
@@ -1751,15 +2064,24 @@ namespace Twui
                 // Fallback: grow the real
                 // window's bounds (the layout
                 // reflows as it grows).
-                Bounds = _animStart;
-                Show(owner);
-                Activate();
-                StartAnimTimer();
+                try
+                {
+                    Bounds = _animStart;
+                    Show(owner);
+                    Activate();
+                    StartAnimTimer();
+                }
+                catch
+                {
+                    _animating = false;
+                    throw;
+                }
             }
         }
 
         private void StartAnimTimer()
         {
+            if (_closed || IsDisposed) return;
             if (_animTimer == null)
             {
                 _animTimer =
@@ -1874,12 +2196,15 @@ namespace Twui
                 }
                 IntPtr screenDc =
                     GetDC(IntPtr.Zero);
-                IntPtr memDc =
-                    CreateCompatibleDC(screenDc);
+                IntPtr memDc = screenDc ==
+                    IntPtr.Zero
+                    ? IntPtr.Zero
+                    : CreateCompatibleDC(screenDc);
                 IntPtr hBmp = frame.GetHbitmap(
                     Color.FromArgb(0));
-                IntPtr old = SelectObject(
-                    memDc, hBmp);
+                IntPtr old = memDc == IntPtr.Zero
+                    ? IntPtr.Zero
+                    : SelectObject(memDc, hBmp);
                 try
                 {
                     var size = new USize
@@ -1912,11 +2237,20 @@ namespace Twui
                 }
                 finally
                 {
-                    SelectObject(memDc, old);
-                    DeleteObject(hBmp);
-                    DeleteDC(memDc);
-                    ReleaseDC(IntPtr.Zero,
-                        screenDc);
+                    if (memDc != IntPtr.Zero)
+                    {
+                        SelectObject(memDc, old);
+                        DeleteDC(memDc);
+                    }
+                    if (hBmp != IntPtr.Zero)
+                    {
+                        DeleteObject(hBmp);
+                    }
+                    if (screenDc != IntPtr.Zero)
+                    {
+                        ReleaseDC(IntPtr.Zero,
+                            screenDc);
+                    }
                 }
             }
         }
@@ -1925,7 +2259,15 @@ namespace Twui
         {
             if (_scaleForm != null)
             {
-                try { _scaleForm.Close(); }
+                try
+                {
+                    _scaleForm.Close();
+                    // Close only disposes a form
+                    // that was shown; dispose
+                    // explicitly for the
+                    // never-shown case.
+                    _scaleForm.Dispose();
+                }
                 catch { /* already gone */ }
                 _scaleForm = null;
             }
@@ -1939,6 +2281,11 @@ namespace Twui
         private void AnimTick(object sender,
             EventArgs e)
         {
+            if (_closed || IsDisposed)
+            {
+                StopAnimation();
+                return;
+            }
             double t = Math.Min(1.0,
                 (Environment.TickCount - _animT0) /
                     Anim.EnterMs);
@@ -1975,6 +2322,18 @@ namespace Twui
                     land = (s2, e2) =>
                     {
                         Paint -= land;
+                        if (_landFallback != null)
+                        {
+                            _landFallback.Stop();
+                            _landFallback.Dispose();
+                            _landFallback = null;
+                        }
+                        _animating = false;
+                        if (_closed || IsDisposed)
+                        {
+                            CloseScaleForm();
+                            return;
+                        }
                         Opacity = 1;
                         CloseScaleForm();
                     };
@@ -1996,11 +2355,23 @@ namespace Twui
                     var fallback =
                         new System.Windows.Forms
                         .Timer { Interval = 250 };
+                    _landFallback = fallback;
                     fallback.Tick += (s2, e2) =>
                     {
                         fallback.Stop();
                         fallback.Dispose();
+                        if (_landFallback ==
+                            fallback)
+                        {
+                            _landFallback = null;
+                        }
                         Paint -= land;
+                        _animating = false;
+                        if (_closed || IsDisposed)
+                        {
+                            CloseScaleForm();
+                            return;
+                        }
                         Opacity = 1;
                         CloseScaleForm();
                     };
@@ -2012,6 +2383,7 @@ namespace Twui
             if (t >= 1.0)
             {
                 _animTimer.Stop();
+                _animating = false;
                 Bounds = _animFinal;
             }
         }
@@ -2089,8 +2461,12 @@ namespace Twui
             {
                 WindowState =
                     FormWindowState.Normal;
-                Size = PresetSize(
+                var preset = PresetSize(
                     _settings.BookmarkSize);
+                MinimumSize = new Size(320, 240);
+                Size = new Size(
+                    Math.Min(preset.Width, Math.Max(320, hostBounds.Width - 80)),
+                    Math.Min(preset.Height, Math.Max(240, hostBounds.Height - 80)));
                 Location = new Point(
                     hostBounds.Left + Math.Max(0,
                         (hostBounds.Width -
@@ -2115,7 +2491,9 @@ namespace Twui
                 _saveSettings();
             }
             _sizeBtn.Text = SizeLabel(next);
-            Size = PresetSize(next);
+            var preset = PresetSize(next);
+            MinimumSize = new Size(320, 240);
+            Size = _hostBounds.Width > 0 ? new Size(Math.Min(preset.Width, Math.Max(320, _hostBounds.Width - 80)), Math.Min(preset.Height, Math.Max(240, _hostBounds.Height - 80))) : preset;
             if (_hostBounds.Width > 0)
             {
                 Location = new Point(
@@ -2256,7 +2634,17 @@ namespace Twui
             if (!same)
             {
                 _folderList.SuspendLayout();
-                _folderList.Controls.Clear();
+                // Controls.Clear does not
+                // dispose; the old rows (and
+                // their labels/handles) leaked
+                // on every folder change.
+                while (_folderList.Controls.Count > 0)
+                {
+                    var old =
+                        _folderList.Controls[0];
+                    _folderList.Controls.RemoveAt(0);
+                    old.Dispose();
+                }
                 _folderRows.Clear();
                 int y = 0;
                 foreach (var folder in wanted)
@@ -2441,7 +2829,7 @@ namespace Twui
                 _clickOpensViewer() &&
                 HasViewableMedia(item))
             {
-                OpenViewer(item);
+                Observe(OpenViewerAsync(item));
             }
             else
             {
@@ -2501,7 +2889,7 @@ namespace Twui
                 var view = new ToolStripMenuItem(
                     Loc.T("メディアを見る"));
                 view.Click += (s, e) =>
-                    OpenViewer(item);
+                    Observe(OpenViewerAsync(item));
                 _itemMenu.Items.Add(view);
             }
 
@@ -2571,7 +2959,8 @@ namespace Twui
 
         private void LoadVisibleThumbs()
         {
-            if (!Visible || IsDisposed)
+            if (!Visible || IsDisposed ||
+                _closed)
             {
                 return;
             }
@@ -2581,6 +2970,7 @@ namespace Twui
         private void QueueThumbLoad(int delay)
         {
             if (!Visible || IsDisposed ||
+                _closed ||
                 _thumbLoadInProgress || _thumbLoadTimer.Enabled)
             {
                 return;
@@ -2589,10 +2979,12 @@ namespace Twui
             _thumbLoadTimer.Start();
         }
 
-        private async void LoadNextVisibleThumb()
+        private async Task
+            LoadNextVisibleThumbAsync()
         {
             _thumbLoadTimer.Stop();
             if (!Visible || IsDisposed ||
+                _closed ||
                 _thumbLoadInProgress)
             {
                 return;
@@ -2608,12 +3000,13 @@ namespace Twui
                 return;
             }
             _thumbStarted.Add(item);
-            _thumbLoadInProgress = true;
             _activeThumbItem = item;
             int generation = _thumbGeneration;
             string source = ThumbnailSourceKey(item);
-            CancellationToken token =
-                _thumbCancellation.Token;
+            var cts = _thumbCancellation;
+            CancellationToken token = cts.Token;
+            _thumbLoadInProgress = true;
+            _thumbLoadsInFlight++;
             Bitmap image = null;
             try
             {
@@ -2650,18 +3043,7 @@ namespace Twui
                         "Bookmark thumbnail request timed out.");
                 }
             }
-            catch (Exception ex) when (
-                ex is HttpRequestException ||
-                ex is IOException ||
-                ex is UnauthorizedAccessException ||
-                ex is ArgumentException ||
-                ex is FormatException ||
-                ex is InvalidOperationException ||
-                ex is NotSupportedException ||
-                ex is ExternalException ||
-                ex is OutOfMemoryException ||
-                ex is ThreadStateException ||
-                ex is System.Security.SecurityException)
+            catch (Exception ex)
             {
                 _thumbFailed.Add(item);
                 _thumbStarted.Remove(item);
@@ -2670,6 +3052,7 @@ namespace Twui
             }
             finally
             {
+                _thumbLoadsInFlight--;
                 if (image != null)
                 {
                     image.Dispose();
@@ -2681,6 +3064,34 @@ namespace Twui
                     _activeThumbItem = null;
                     _thumbLoadInProgress = false;
                     QueueThumbLoad(80);
+                }
+                // The CTS that was cancelled and
+                // replaced (or the one cleanup
+                // left for us) is only safe to
+                // dispose now that this load is
+                // done with its token.
+                if (_cleanedUp &&
+                    _thumbLoadsInFlight == 0)
+                {
+                    try { cts.Dispose(); }
+                    catch { /* already disposed */ }
+                    if (!ReferenceEquals(
+                            cts, _thumbCancellation))
+                    {
+                        try
+                        {
+                            _thumbCancellation
+                                .Dispose();
+                        }
+                        catch { /* already gone */ }
+                    }
+                    DisposeThumbSemaphore();
+                }
+                else if (!ReferenceEquals(
+                    cts, _thumbCancellation))
+                {
+                    try { cts.Dispose(); }
+                    catch { /* already disposed */ }
                 }
             }
         }
@@ -2762,6 +3173,40 @@ namespace Twui
                 string.Join("\n", item.Media);
         }
 
+        // Only X's image CDN over https: the
+        // URL is captured from the page (and
+        // persisted in bookmarks.json), so an
+        // arbitrary URL here would let a crafted
+        // entry make the app fetch local or
+        // intranet addresses.
+        private static bool
+            TryGetAllowedRemoteImageUri(
+                string url, out Uri uri)
+        {
+            uri = null;
+            if (string.IsNullOrEmpty(url) ||
+                !Uri.TryCreate(url,
+                    UriKind.Absolute, out uri))
+            {
+                return false;
+            }
+            if (uri.Scheme != Uri.UriSchemeHttps)
+            {
+                uri = null;
+                return false;
+            }
+            string host = uri.Host;
+            if (host != "twimg.com" &&
+                !host.EndsWith(".twimg.com",
+                    StringComparison
+                        .OrdinalIgnoreCase))
+            {
+                uri = null;
+                return false;
+            }
+            return true;
+        }
+
         private async Task<Bitmap> LoadThumbnailAsync(
             BookmarkItem item, CancellationToken token)
         {
@@ -2770,10 +3215,33 @@ namespace Twui
             try
             {
                 token.ThrowIfCancellationRequested();
+                string mediaRoot = Path.GetFullPath(
+                    Path.Combine(_stateDir,
+                        "bookmarks-media"));
                 foreach (string relativePath in item.Media)
                 {
-                    string path = Path.Combine(
-                        _stateDir, relativePath);
+                    // Saved-media paths come from
+                    // bookmarks.json; keep them
+                    // inside bookmarks-media/.
+                    string path;
+                    try
+                    {
+                        path = Path.GetFullPath(
+                            Path.Combine(_stateDir,
+                                relativePath ?? ""));
+                    }
+                    catch
+                    {
+                        continue;
+                    }
+                    if (!path.StartsWith(
+                            mediaRoot +
+                            Path.DirectorySeparatorChar,
+                            StringComparison
+                                .OrdinalIgnoreCase))
+                    {
+                        continue;
+                    }
                     string extension = Path.GetExtension(path)
                         .ToLowerInvariant();
                     if ((extension == ".jpg" ||
@@ -2781,7 +3249,9 @@ namespace Twui
                          extension == ".png" ||
                          extension == ".gif" ||
                          extension == ".webp") &&
-                        File.Exists(path))
+                        File.Exists(path) &&
+                        new FileInfo(path).Length <=
+                            MaxLocalThumbnailBytes)
                     {
                         try
                         {
@@ -2796,6 +3266,7 @@ namespace Twui
                             ex is ArgumentException ||
                             ex is ExternalException ||
                             ex is OutOfMemoryException ||
+                            ex is InvalidOperationException ||
                             ex is NotSupportedException)
                         {
                             Trace.TraceWarning(
@@ -2805,17 +3276,44 @@ namespace Twui
                         }
                     }
                 }
-                if (string.IsNullOrEmpty(item.Image))
+                Uri uri;
+                if (!TryGetAllowedRemoteImageUri(
+                        item.Image, out uri))
                 {
                     return null;
                 }
                 using (var response = await ThumbnailHttp.GetAsync(
-                    item.Image, token).ConfigureAwait(false))
+                    uri,
+                    HttpCompletionOption
+                        .ResponseHeadersRead,
+                    token).ConfigureAwait(false))
                 {
                     response.EnsureSuccessStatusCode();
-                    byte[] data = await response.Content
-                        .ReadAsByteArrayAsync()
-                        .ConfigureAwait(false);
+                    var contentType = response.Content
+                        .Headers.ContentType;
+                    if (contentType == null ||
+                        contentType.MediaType == null ||
+                        !contentType.MediaType.StartsWith(
+                            "image/",
+                            StringComparison
+                                .OrdinalIgnoreCase))
+                    {
+                        return null;
+                    }
+                    long? length = response.Content
+                        .Headers.ContentLength;
+                    if (length.HasValue &&
+                        length.Value >
+                            MaxThumbnailBytes)
+                    {
+                        return null;
+                    }
+                    byte[] data =
+                        await ReadCappedAsync(
+                            response.Content,
+                            MaxThumbnailBytes, token)
+                            .ConfigureAwait(false);
+                    if (data == null) return null;
                     token.ThrowIfCancellationRequested();
                     return await Task.Run(
                         () => DecodeRemoteThumbnail(data, token),
@@ -2825,6 +3323,35 @@ namespace Twui
             finally
             {
                 _thumbDecodeSlots.Release();
+            }
+        }
+
+        // Read at most maxBytes; null when the
+        // body is larger (Content-Length can
+        // lie or be absent).
+        private static async Task<byte[]>
+            ReadCappedAsync(
+                HttpContent content, long maxBytes,
+                CancellationToken token)
+        {
+            using (var src = await content
+                .ReadAsStreamAsync()
+                .ConfigureAwait(false))
+            using (var dst = new MemoryStream())
+            {
+                var buf = new byte[65536];
+                int n;
+                while ((n = await src.ReadAsync(
+                    buf, 0, buf.Length, token)
+                    .ConfigureAwait(false)) > 0)
+                {
+                    if (dst.Length + n > maxBytes)
+                    {
+                        return null;
+                    }
+                    dst.Write(buf, 0, n);
+                }
+                return dst.ToArray();
             }
         }
 
@@ -2879,6 +3406,18 @@ namespace Twui
 
         private static Bitmap ScaleThumbnail(Image image)
         {
+            if (image.Width <= 0 ||
+                image.Height <= 0 ||
+                image.Width >
+                    MaxThumbnailDimension ||
+                image.Height >
+                    MaxThumbnailDimension ||
+                (long)image.Width * image.Height >
+                    MaxThumbnailPixels)
+            {
+                throw new InvalidOperationException(
+                    "thumbnail image too large");
+            }
             double scale = Math.Min(1.0,
                 320.0 / Math.Max(image.Width, image.Height));
             return new Bitmap(
@@ -2892,16 +3431,29 @@ namespace Twui
         {
             try
             {
+                if (item.Media.Count == 0) return;
+                string mediaRoot = Path.GetFullPath(
+                    Path.Combine(_stateDir,
+                        "bookmarks-media"));
+                string path = Path.GetFullPath(
+                    Path.Combine(_stateDir,
+                        item.Media[0] ?? ""));
+                if (!path.StartsWith(
+                        mediaRoot +
+                        Path.DirectorySeparatorChar,
+                        StringComparison
+                            .OrdinalIgnoreCase))
+                {
+                    return;
+                }
                 if (item.Media.Count == 1)
                 {
-                    Process.Start(Path.Combine(
-                        _stateDir, item.Media[0]));
+                    Process.Start(path);
                 }
-                else if (item.Media.Count > 1)
+                else
                 {
-                    Process.Start(Path.GetDirectoryName(
-                        Path.Combine(_stateDir,
-                            item.Media[0])));
+                    Process.Start(
+                        Path.GetDirectoryName(path));
                 }
             }
             catch { /* no handler for the file */ }
@@ -2913,9 +3465,25 @@ namespace Twui
             if (item == null) return;
             try
             {
-                string dir = Path.Combine(
-                    _stateDir, "bookmarks-media",
-                    item.Id);
+                // The id becomes a directory
+                // name under bookmarks-media/;
+                // a crafted id ("..\..") must
+                // not turn this recursive delete
+                // loose elsewhere.
+                string mediaRoot = Path.GetFullPath(
+                    Path.Combine(_stateDir,
+                        "bookmarks-media"));
+                string dir = Path.GetFullPath(
+                    Path.Combine(mediaRoot,
+                        item.Id ?? ""));
+                if (!dir.StartsWith(
+                        mediaRoot +
+                        Path.DirectorySeparatorChar,
+                        StringComparison
+                            .OrdinalIgnoreCase))
+                {
+                    return;
+                }
                 if (Directory.Exists(dir))
                 {
                     Directory.Delete(dir, true);
@@ -3022,7 +3590,7 @@ namespace Twui
             };
             if (icon != null)
             {
-                bar.Controls.Add(new PictureBox
+                var pic = new PictureBox
                 {
                     Image = icon,
                     SizeMode =
@@ -3032,7 +3600,12 @@ namespace Twui
                     Size = new Size(20, 20),
                     BackColor =
                         Card,
-                });
+                };
+                // PictureBox does not dispose
+                // its Image; take ownership.
+                pic.Disposed += (s, e) =>
+                    icon.Dispose();
+                bar.Controls.Add(pic);
             }
             var label = new Label
             {
@@ -3141,7 +3714,7 @@ namespace Twui
                     MakeDialogTitleBar(form,
                         Loc.T("フォルダを削除"),
                         WarningBitmap(40)));
-                form.Controls.Add(new PictureBox
+                var warning = new PictureBox
                 {
                     Image = WarningBitmap(80),
                     SizeMode =
@@ -3151,7 +3724,15 @@ namespace Twui
                     Size = new Size(40, 40),
                     BackColor =
                         Bg,
-                });
+                };
+                warning.Disposed += (s, e) =>
+                {
+                    if (warning.Image != null)
+                    {
+                        warning.Image.Dispose();
+                    }
+                };
+                form.Controls.Add(warning);
                 form.Controls.Add(new Label
                 {
                     Text = string.Format(Loc.T(
@@ -3243,6 +3824,8 @@ namespace Twui
                     Location = new Point(8, 6),
                     Size = new Size(292, 20),
                 };
+                box.Disposed += (s, e) =>
+                    box.Font.Dispose();
                 field.Controls.Add(box);
                 var ok = MakeActionButton(
                     "OK", 148, 124, 84);
@@ -3273,19 +3856,158 @@ namespace Twui
             }
         }
 
+        // Closing mid-animation: stop the
+        // timer and retire the scale picture
+        // here, or the next tick would show /
+        // resize a disposed form (the real
+        // window is not even visible yet during
+        // the scale animation, so a shade click
+        // lands exactly here).
+        protected override void OnFormClosing(
+            FormClosingEventArgs e)
+        {
+            bool wasAnimating = _animating;
+            _closed = true;
+            StopAnimation();
+            try { Opacity = 1; }
+            catch { /* already gone */ }
+            base.OnFormClosing(e);
+            if (e.Cancel)
+            {
+                _closed = false;
+                if (wasAnimating)
+                {
+                    // The animation is stopped
+                    // and its picture retired;
+                    // land the real window so a
+                    // cancelled close does not
+                    // leave it invisible or at
+                    // an intermediate size.
+                    Bounds = _animFinal;
+                    if (!Visible)
+                    {
+                        Show(Owner);
+                    }
+                    Activate();
+                }
+            }
+        }
+
+        private void StopAnimation()
+        {
+            _animating = false;
+            if (_animTimer != null)
+            {
+                _animTimer.Stop();
+            }
+            if (_landFallback != null)
+            {
+                _landFallback.Stop();
+                _landFallback.Dispose();
+                _landFallback = null;
+            }
+            CloseScaleForm();
+        }
+
+        // Idempotent: runs on FormClosed and
+        // again from Dispose (a form closed
+        // before it was ever shown may only
+        // get the latter).
+        private void CleanupResources()
+        {
+            if (_cleanedUp) return;
+            _cleanedUp = true;
+            _closed = true;
+            StopAnimation();
+            if (_animTimer != null)
+            {
+                _animTimer.Dispose();
+                _animTimer = null;
+            }
+            _searchTimer.Stop();
+            _searchTimer.Dispose();
+            _thumbLoadTimer.Stop();
+            _thumbLoadTimer.Dispose();
+            _itemMenu.Dispose();
+            _thumbGeneration++;
+            _viewerGeneration++;
+            bool thumbInFlight =
+                _thumbLoadsInFlight > 0;
+            _thumbLoadInProgress = false;
+            try { _thumbCancellation.Cancel(); }
+            catch { /* already disposed */ }
+            if (!thumbInFlight)
+            {
+                _thumbCancellation.Dispose();
+                DisposeThumbSemaphore();
+            }
+            // Otherwise the in-flight thumbnail
+            // load disposes the cancellation
+            // source and the semaphore in its
+            // finally, once nothing is using
+            // them.
+            foreach (var image in
+                _thumbImages.Values)
+            {
+                image.Dispose();
+            }
+            _thumbImages.Clear();
+            _thumbImageSources.Clear();
+            _thumbImageOrder.Clear();
+            _thumbStarted.Clear();
+            _thumbFailed.Clear();
+            if (_formIcon != null)
+            {
+                if (Icon == _formIcon)
+                {
+                    Icon = null;
+                }
+                _formIcon.Dispose();
+                _formIcon = null;
+            }
+            foreach (var font in _ownedFonts)
+            {
+                font.Dispose();
+            }
+            _ownedFonts.Clear();
+        }
+
+        private void DisposeThumbSemaphore()
+        {
+            if (_thumbSemaphoreDisposed) return;
+            _thumbSemaphoreDisposed = true;
+            _thumbDecodeSlots.Dispose();
+        }
+
+        // Fire-and-forget without async void:
+        // faults are observed and logged
+        // instead of crashing the process.
+        private static void Observe(Task task)
+        {
+            task.ContinueWith(
+                t =>
+                {
+                    var ex = t.Exception;
+                    if (ex != null)
+                    {
+                        Trace.TraceWarning(
+                            "Bookmark task failed: {0}",
+                            ex.GetBaseException()
+                                .Message);
+                    }
+                },
+                TaskContinuationOptions
+                    .OnlyOnFaulted |
+                TaskContinuationOptions
+                    .ExecuteSynchronously);
+        }
+
         protected override void Dispose(
             bool disposing)
         {
             if (disposing)
             {
-                foreach (var img in _thumbImages.Values)
-                {
-                    img.Dispose();
-                }
-                _thumbImages.Clear();
-                _thumbImageSources.Clear();
-                _thumbImageOrder.Clear();
-                _thumbFailed.Clear();
+                CleanupResources();
             }
             base.Dispose(disposing);
         }

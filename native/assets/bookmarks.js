@@ -32,7 +32,14 @@
     '.twui-bm-btn:hover{' +
     'background-color:rgba(29,155,240,.1);}' +
     '.twui-bm-pop{position:fixed;z-index:9999;' +
-    'min-width:220px;max-width:280px;' +
+    'box-sizing:border-box;' +
+    'min-width:min(220px,calc(100vw - 16px));' +
+    'max-width:min(280px,calc(100vw - 16px));' +
+    // Many folders must scroll inside the
+    // popup, not overflow the viewport.
+    'max-height:calc(100vh - 16px);' +
+    'overflow-y:auto;overscroll-behavior:contain;' +
+    'outline:none;' +
     'background:rgb(20,20,25);' +
     'border:1px solid rgb(47,51,54);' +
     'border-radius:12px;padding:6px;' +
@@ -49,6 +56,10 @@
     'cursor:pointer;}' +
     '.twui-bm-row:hover{' +
     'background:rgba(231,233,234,.06);}' +
+    '.twui-bm-row:focus-visible{' +
+    'background:rgba(231,233,234,.12);' +
+    'outline:2px solid rgb(29,155,240);' +
+    'outline-offset:-2px;}' +
     '.twui-bm-box{width:18px;height:18px;' +
     'flex-shrink:0;border-radius:4px;' +
     'border:2px solid rgb(113,118,123);' +
@@ -203,17 +214,94 @@
 
   var pop = null;
   var popArticle = null;
+  var popBtn = null;
+  var popTweetId = null;
 
   function closePopup() {
-    if (pop && pop.parentNode) {
+    if (!pop) return;
+    // Return focus to the button that opened
+    // the popup instead of dropping it on
+    // <body> (Escape / toggle re-render).
+    var hadFocus = pop.contains(
+      document.activeElement);
+    if (pop.parentNode) {
       pop.parentNode.removeChild(pop);
     }
     pop = null;
     popArticle = null;
+    var btn = popBtn;
+    popBtn = null;
+    popTweetId = null;
+    if (hadFocus && btn && btn.isConnected &&
+        btn.focus) {
+      try {
+        btn.focus({ preventScroll: true });
+      } catch (e) {}
+    }
+  }
+
+  // Anchor under the button, clamped to the
+  // viewport; flip above when below does not
+  // fit, and when neither side fits use the
+  // roomier side (the popup scrolls).
+  function positionPopup() {
+    if (!pop || !popBtn ||
+        !popBtn.isConnected) {
+      return;
+    }
+    var r = popBtn.getBoundingClientRect();
+    var pw = pop.offsetWidth;
+    var ph = pop.offsetHeight;
+    var x = Math.min(r.left,
+      window.innerWidth - pw - 8);
+    if (x < 8) x = 8;
+    var below = window.innerHeight - r.bottom - 14;
+    var above = r.top - 14;
+    var y;
+    if (ph <= below || below >= above) {
+      y = r.bottom + 6;
+    } else {
+      y = r.top - ph - 6;
+    }
+    if (y + ph > window.innerHeight - 8) {
+      y = window.innerHeight - ph - 8;
+    }
+    if (y < 8) y = 8;
+    pop.style.left = x + 'px';
+    pop.style.top = y + 'px';
   }
 
   function renderPopup() {
     if (!pop || !popArticle) return;
+    // The article node may have been recycled
+    // for another tweet while the popup was
+    // open; never act on the wrong tweet.
+    if (popTweetId &&
+        tweetIdOf(popArticle) !== popTweetId) {
+      closePopup();
+      return;
+    }
+    // The host re-pushes state after every
+    // toggle/create, which re-renders this
+    // popup: preserve the new-folder input's
+    // text/caret and the focused row across
+    // the rebuild instead of wiping them.
+    var active = document.activeElement;
+    var keepInput = null;
+    var keepFolder = null;
+    if (active && pop.contains(active)) {
+      if (active.classList.contains(
+            'twui-bm-input')) {
+        keepInput = {
+          value: active.value,
+          start: active.selectionStart,
+          end: active.selectionEnd
+        };
+      } else if (active.dataset &&
+                 active.dataset.folder) {
+        keepFolder = active.dataset.folder;
+      }
+    }
     var s = state();
     var strings = s.strings || {};
     var accent = s.accent || '#1D9BF0';
@@ -231,6 +319,11 @@
       var checked = mine.indexOf(name) >= 0;
       var row = document.createElement('div');
       row.className = 'twui-bm-row';
+      row.tabIndex = 0;
+      row.setAttribute('role', 'checkbox');
+      row.setAttribute('aria-checked',
+        checked ? 'true' : 'false');
+      row.dataset.folder = name;
       var box = document.createElement('div');
       box.className = 'twui-bm-box';
       if (checked) {
@@ -243,10 +336,15 @@
       label.textContent = name;
       row.appendChild(box);
       row.appendChild(label);
-      row.addEventListener('click',
-        function (ev) {
+      function toggle(ev) {
           ev.preventDefault();
           ev.stopPropagation();
+          if (popTweetId &&
+              tweetIdOf(popArticle) !==
+                popTweetId) {
+            closePopup();
+            return;
+          }
           var p = payload(popArticle);
           p.folder = name;
           p.on = !checked;
@@ -265,6 +363,16 @@
             box.textContent = '';
           }
           checked = p.on;
+          row.setAttribute('aria-checked',
+            checked ? 'true' : 'false');
+      }
+      row.addEventListener('click', toggle, true);
+      row.addEventListener('keydown',
+        function (ev) {
+          if (ev.key === 'Enter' ||
+              ev.key === ' ') {
+            toggle(ev);
+          }
         }, true);
       pop.appendChild(row);
     });
@@ -277,6 +385,8 @@
     input.maxLength = 50;
     input.placeholder =
       strings.placeholder || '新しいフォルダ';
+    input.setAttribute('aria-label',
+      input.placeholder);
     var add = document.createElement('button');
     add.className = 'twui-bm-add';
     add.style.background = accent;
@@ -310,31 +420,51 @@
     newRow.appendChild(input);
     newRow.appendChild(add);
     pop.appendChild(newRow);
+
+    if (keepInput) {
+      input.value = keepInput.value;
+      try {
+        input.focus({ preventScroll: true });
+        input.setSelectionRange(
+          keepInput.start, keepInput.end);
+      } catch (e) {}
+    } else if (keepFolder) {
+      var rows = pop.querySelectorAll(
+        '.twui-bm-row');
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i].dataset.folder ===
+            keepFolder) {
+          try {
+            rows[i].focus(
+              { preventScroll: true });
+          } catch (e) {}
+          break;
+        }
+      }
+    }
+    // Height may have changed (folder added):
+    // keep the popup inside the viewport.
+    positionPopup();
   }
 
   function openPopup(btn, article) {
     closePopup();
     popArticle = article;
+    popBtn = btn;
+    popTweetId = tweetIdOf(article);
     pop = document.createElement('div');
     pop.className = 'twui-bm-pop';
+    pop.tabIndex = -1;
+    pop.setAttribute('role', 'dialog');
     document.body.appendChild(pop);
     renderPopup();
-    // Anchor under the button, clamped to
-    // the viewport; flip above when the
-    // bottom would overflow.
-    var r = btn.getBoundingClientRect();
-    var pw = pop.offsetWidth;
-    var ph = pop.offsetHeight;
-    var x = Math.min(r.left,
-      window.innerWidth - pw - 8);
-    if (x < 8) x = 8;
-    var y = r.bottom + 6;
-    if (y + ph > window.innerHeight - 8) {
-      y = r.top - ph - 6;
-    }
-    if (y < 8) y = 8;
-    pop.style.left = x + 'px';
-    pop.style.top = y + 'px';
+    positionPopup();
+    // Take focus so Escape and row keyboard
+    // navigation work from the popup; it is
+    // returned to the button on close.
+    try {
+      pop.focus({ preventScroll: true });
+    } catch (e) {}
   }
 
   document.addEventListener('click',
@@ -454,6 +584,11 @@
   function alignPitchOnce(group, btn, prev) {
     requestAnimationFrame(function () {
       try {
+        if (!btn.isConnected ||
+            !prev.isConnected ||
+            !group.contains(btn)) {
+          return;
+        }
         var pair = nativePair(group);
         if (!pair || !prev) return;
         var pitch = svgCenter(pair[1]) -
@@ -669,6 +804,12 @@
   function queueScan(records) {
     for (var i = 0; i < records.length; i++) {
       var record = records[i];
+      // Our own popup's re-renders are not
+      // tweet churn.
+      if (pop && record.target.nodeType === 1 &&
+          pop.contains(record.target)) {
+        continue;
+      }
       queueNode(record.target);
       for (var j = 0; j < record.addedNodes.length; j++) {
         queueNode(record.addedNodes[j]);
@@ -703,5 +844,7 @@
     document, { childList: true, subtree: true });
   // A slower full scan is a fallback for
   // tweet nodes recycled without child changes.
-  setInterval(scan, 3000);
+  setInterval(function () {
+    if (!document.hidden) scan();
+  }, 3000);
 })();

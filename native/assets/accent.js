@@ -204,7 +204,19 @@
   }
 
   // ---- tagging ----
-  var tagged = [];
+  // A Set, pruned of disconnected nodes:
+  // an ever-growing array pinned every
+  // element ever tagged (the virtualized
+  // timeline discards thousands of them)
+  // for the page's lifetime — a slow leak —
+  // and indexOf made each new tag O(n).
+  var tagged = new Set();
+
+  function pruneTagged() {
+    tagged.forEach(function (el) {
+      if (!el.isConnected) tagged.delete(el);
+    });
+  }
 
   function tagElement(el) {
     if (!el || el.nodeType !== 1) return;
@@ -240,9 +252,7 @@
             bsDesired, 'important');
         }
       } catch (e) { /* ignore */ }
-      if (tagged.indexOf(el) < 0) {
-        tagged.push(el);
-      }
+      tagged.add(el);
     }
     // Roles already tagged stay (the
     // computed colors now show the accent,
@@ -327,9 +337,7 @@
         el.setAttribute('data-twui-a',
           merged.join(' '));
       }
-      if (tagged.indexOf(el) < 0) {
-        tagged.push(el);
-      }
+      tagged.add(el);
     }
   }
 
@@ -353,8 +361,7 @@
   }
 
   function untagAll() {
-    for (var i = 0; i < tagged.length; i++) {
-      var el = tagged[i];
+    tagged.forEach(function (el) {
       if (el && el.removeAttribute) {
         var rolesAttr =
           el.getAttribute('data-twui-a');
@@ -387,16 +394,17 @@
           } catch (e) { /* ignore */ }
         }
       }
-    }
-    tagged = [];
+    });
+    tagged.clear();
   }
 
   var lastReported = -1;
 
   function report() {
-    if (tagged.length === lastReported) return;
-    lastReported = tagged.length;
-    post('twui:accent:tagged ' + tagged.length +
+    pruneTagged();
+    if (tagged.size === lastReported) return;
+    lastReported = tagged.size;
+    post('twui:accent:tagged ' + tagged.size +
       ' elements');
   }
 
@@ -627,9 +635,9 @@
     // blue never shows through during the
     // switch (untagging first flashed the
     // whole page blue for a frame).
-    for (var i = 0; i < tagged.length; i++) {
-      var el = tagged[i];
-      if (!el || !el.isConnected) continue;
+    pruneTagged();
+    tagged.forEach(function (el) {
+      if (!el || !el.isConnected) return;
       var rolesAttr = el.getAttribute
         ? el.getAttribute('data-twui-a') : null;
       if (rolesAttr) {
@@ -656,7 +664,7 @@
           }
         } catch (e) { /* ignore */ }
       }
-    }
+    });
     try { buildOverrides(); } catch (e) {
       fail('build', e);
     }
@@ -721,6 +729,21 @@
       if (pendingList.indexOf(el) >= 0) return;
       pendingList.push(el);
     }
+    // Cap the backlog: past this, one full
+    // scan is cheaper than pinning hundreds
+    // of (possibly soon-detached) roots.
+    var backlog = pending
+      ? pending.size : pendingList.length;
+    if (backlog > 400) {
+      if (pending) pending.clear();
+      pendingList = [];
+      if (pendingTimer) {
+        clearTimeout(pendingTimer);
+        pendingTimer = null;
+      }
+      try { fullScan(); } catch (e) { }
+      return;
+    }
     if (!pendingTimer) {
       pendingTimer = setTimeout(flush, 250);
     }
@@ -732,17 +755,31 @@
       ? Array.from(pending) : pendingList;
     if (pending) pending.clear();
     pendingList = [];
-    for (var i = 0; i < list.length; i++) {
-      var el = list[i];
-      if (el.isConnected) {
-        try { scanSubtree(el); } catch (e) { }
+    // Drop roots already covered by another
+    // queued ancestor (its subtree scan
+    // includes them) and disconnected roots,
+    // so a burst of nested mutations is
+    // scanned once, not once per level.
+    list = list.filter(function (el) {
+      if (!el.isConnected) return false;
+      for (var i = 0; i < list.length; i++) {
+        if (list[i] !== el &&
+            list[i].contains &&
+            list[i].contains(el)) {
+          return false;
+        }
       }
+      return true;
+    });
+    for (var i = 0; i < list.length; i++) {
+      try { scanSubtree(list[i]); } catch (e) { }
     }
     report();
   }
 
   if (typeof MutationObserver === 'function') {
     var mo = new MutationObserver(function (muts) {
+      var repaired = new Set();
       for (var i = 0; i < muts.length; i++) {
         var m = muts[i];
         if (m.type === 'childList') {
@@ -762,7 +799,10 @@
             // in the mutation microtask,
             // before the wiped state can
             // paint — no blue flash.
-            try { tagElement(t); } catch (e) { }
+            if (!repaired.has(t)) {
+              repaired.add(t);
+              try { tagElement(t); } catch (e) { }
+            }
           } else {
             queue(t);
           }

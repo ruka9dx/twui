@@ -370,7 +370,7 @@ namespace Twui
             _titleBar = new Panel
             {
                 Dock = DockStyle.Top,
-                Height = 38,
+                Height = 40,
                 BackColor = Card,
                 Visible = false,
             };
@@ -401,10 +401,11 @@ namespace Twui
             {
                 Text = "✕",
                 Font = new Font("Yu Gothic UI", 10f),
-                Dock = DockStyle.Right,
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
                 Width = 46,
+                Height = 40,
                 FlatStyle = FlatStyle.Flat,
-                BackColor = Color.Transparent,
+                BackColor = Card,
                 ForeColor = Color.White,
                 TabStop = false,
                 Cursor = Cursors.Hand,
@@ -414,7 +415,9 @@ namespace Twui
                 .MouseOverBackColor =
                     Color.FromArgb(232, 17, 35);
             _titleClose.Click += (s, e) => Hide();
-            _titleBar.Controls.Add(_titleClose);
+            Resize += (s, e) => _titleClose.Location = new Point(ClientSize.Width - 46, 0);
+            Controls.Add(_titleClose);
+            _titleClose.BringToFront();
             EventHandler titleDrag = (s, e) =>
             {
                 // The overlay style is pinned to
@@ -577,8 +580,25 @@ namespace Twui
             Invalidate();
         }
 
+        private Size _regionSize;
+        private int _regionRadius = -1;
+
         private void ApplyRoundRegion()
         {
+            if (Width <= 0 || Height <= 0) return;
+            // OnResize fires constantly while
+            // dragging; skip no-op reapplies and
+            // dispose the replaced region below
+            // (assigning a fresh Region each time
+            // leaked the old GDI region).
+            if (_regionSize == Size &&
+                _regionRadius == _cornerRadius &&
+                Region != null)
+            {
+                return;
+            }
+            _regionSize = Size;
+            _regionRadius = _cornerRadius;
             // The region is built from the same
             // path the border is stroked from, so
             // the two agree at the corners too
@@ -591,13 +611,17 @@ namespace Twui
             // edges outside the window, so those
             // sides (and their corners) never
             // received the resize hit test.
+            Region region;
             using (var path = RoundPath(
                 new Rectangle(0, 0,
                     Width, Height),
                 _cornerRadius))
             {
-                Region = new Region(path);
+                region = new Region(path);
             }
+            var old = Region;
+            Region = region;
+            if (old != null) old.Dispose();
         }
 
         private static GraphicsPath RoundPath(
@@ -809,6 +833,7 @@ namespace Twui
             if (_overlay &&
                 _lastHostBounds.Width > 0)
             {
+                size = new Size(Math.Min(size.Width, Math.Max(320, _lastHostBounds.Width - 80)), Math.Min(size.Height, Math.Max(240, _lastHostBounds.Height - 80)));
                 Bounds = new Rectangle(
                     _lastHostBounds.Left +
                         Math.Max(0,
@@ -833,6 +858,8 @@ namespace Twui
             Form owner, Rectangle hostBounds)
         {
             _lastHostBounds = hostBounds;
+            MinimumSize = new Size(320, 240);
+            Size = new Size(Math.Min(Width, Math.Max(320, hostBounds.Width - 80)), Math.Min(Height, Math.Max(240, hostBounds.Height - 80)));
             SetComposited(true);
             _animFinal = new Rectangle(
                 hostBounds.Left + Math.Max(0,
@@ -1182,14 +1209,60 @@ namespace Twui
                 {
                     size -= 0.5f;
                     lbl.Tag = "fitting";
-                    lbl.Font = new Font(
-                        lbl.Font.FontFamily, size);
+                    // Keep the current style:
+                    // dropping it here silently
+                    // un-bolded the selected
+                    // nav item whenever the
+                    // fit handler ran.
+                    lbl.Font = NavFont(
+                        lbl.Font.FontFamily, size,
+                        lbl.Font.Style);
                     lbl.Tag = null;
                 }
             };
             label.HandleCreated += fit;
             label.FontChanged += fit;
             return panel;
+        }
+
+        // Shared nav fonts, keyed by
+        // family/size/style. StyleNav and the
+        // nav fit handler used to allocate a
+        // new Font on every page switch /
+        // accent change / shrink step and
+        // drop the old one undisposed; the
+        // old font also cannot simply be
+        // disposed, since a label's first
+        // font is the form's ambient font,
+        // shared with every other control.
+        // The set of combinations is tiny, so
+        // cache and reuse them for the life
+        // of the process.
+        private static readonly
+            Dictionary<string, Font> NavFonts =
+                new Dictionary<string, Font>();
+
+        private static Font NavFont(
+            Font basis, FontStyle style)
+        {
+            return NavFont(basis.FontFamily,
+                basis.Size, style);
+        }
+
+        private static Font NavFont(
+            FontFamily family, float size,
+            FontStyle style)
+        {
+            string key = family.Name + "|" +
+                size.ToString("0.00") + "|" +
+                (int)style;
+            Font font;
+            if (!NavFonts.TryGetValue(key, out font))
+            {
+                font = new Font(family, size, style);
+                NavFonts[key] = font;
+            }
+            return font;
         }
 
         private int _currentPage;
@@ -1258,7 +1331,7 @@ namespace Twui
                 : Color.Transparent;
             label.ForeColor = selected
                 ? Color.White : Muted;
-            label.Font = new Font(
+            label.Font = NavFont(
                 label.Font, selected
                     ? FontStyle.Bold
                     : FontStyle.Regular);
@@ -2643,12 +2716,14 @@ namespace Twui
                     BackColor = col,
                     Cursor = Cursors.Hand,
                 };
-                var circle =
+                using (var circle =
                     new System.Drawing
-                    .Drawing2D.GraphicsPath();
-                circle.AddEllipse(0, 0, 30, 30);
-                swatch.Region =
-                    new Region(circle);
+                    .Drawing2D.GraphicsPath())
+                {
+                    circle.AddEllipse(0, 0, 30, 30);
+                    swatch.Region =
+                        new Region(circle);
+                }
                 var check = new Label
                 {
                     Text = "✓",
@@ -2945,10 +3020,17 @@ namespace Twui
             StyleNav(_navDownloads,
                 _navDownloadsLabel,
                 _currentPage == 2);
-            StyleNav(_navCpt, _navCptLabel,
+            // Page indices must match ShowPage:
+            // bookmarks 3, CPT 4, about 5 (this
+            // list predated the bookmarks page
+            // and styled the wrong nav item).
+            StyleNav(_navBookmarks,
+                _navBookmarksLabel,
                 _currentPage == 3);
-            StyleNav(_navAbout, _navAboutLabel,
+            StyleNav(_navCpt, _navCptLabel,
                 _currentPage == 4);
+            StyleNav(_navAbout, _navAboutLabel,
+                _currentPage == 5);
             if (_titleIcon != null)
             {
                 try

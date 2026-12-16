@@ -148,6 +148,40 @@ namespace Twui
         // labels, numbers) are left alone, so
         // windows never need to close or be
         // rebuilt for a language change.
+        //
+        // Two safeguards on top of the plain
+        // reverse lookup:
+        //  - Editable controls are skipped:
+        //    their Text is user input (search
+        //    text, preset names, CPT text
+        //    settings, the font picker), and
+        //    input that happens to equal a
+        //    translated label ("Settings",
+        //    "General", ...) must not be
+        //    rewritten by a language change.
+        //  - The reverse lookup is ambiguous
+        //    for values several keys share
+        //    ("Settings" = 設定 / 環境設定,
+        //    "General" = 一般 / 全般, ...).
+        //    Guessing the first key silently
+        //    turned 環境設定 into 設定 on the
+        //    way back to Japanese, so an
+        //    ambiguous text with no remembered
+        //    key is left unchanged instead.
+        //    Whenever a key IS known for sure
+        //    (the text came from Japanese, or
+        //    the reverse lookup was unique) it
+        //    is remembered per control, so
+        //    later switches stay exact even
+        //    for the ambiguous labels.
+        private static readonly
+            System.Runtime.CompilerServices
+                .ConditionalWeakTable<Control, string>
+            KnownKeys =
+                new System.Runtime.CompilerServices
+                    .ConditionalWeakTable<
+                        Control, string>();
+
         public static void RelocalizeTree(
             Control root, string oldLang)
         {
@@ -158,51 +192,149 @@ namespace Twui
             }
         }
 
+        private static bool IsEditable(Control control)
+        {
+            return control is TextBoxBase ||
+                control is ComboBox ||
+                control is ListBox ||
+                control is UpDownBase;
+        }
+
+        private static string Translate(
+            string lang, string ja)
+        {
+            string v;
+            if (lang == "en")
+            {
+                return En.TryGetValue(ja, out v)
+                    ? v : ja;
+            }
+            if (lang == "ko")
+            {
+                return Ko.TryGetValue(ja, out v)
+                    ? v : ja;
+            }
+            return ja;
+        }
+
         private static void ApplyText(
             Control control, string oldLang)
         {
+            if (IsEditable(control)) return;
             string text = control.Text;
             if (string.IsNullOrEmpty(text))
             {
                 return;
             }
             string key;
-            if (oldLang == "en")
+            if (KnownKeys.TryGetValue(
+                    control, out key))
             {
-                key = ReverseLookup(En, text);
-                if (key == null) return;
-            }
-            else if (oldLang == "ko")
-            {
-                key = ReverseLookup(Ko, text);
-                if (key == null) return;
-            }
-            else
-            {
-                // From Japanese the text IS the
-                // key; only re-text known keys.
-                if (!En.ContainsKey(text) &&
-                    !Ko.ContainsKey(text))
+                // Trust the remembered key only
+                // while the text still is that
+                // key's old-language rendering;
+                // a control re-texted since
+                // (dynamic labels) falls through
+                // to the plain lookup.
+                if (Translate(oldLang, key) != text)
                 {
-                    return;
+                    KnownKeys.Remove(control);
+                    key = null;
                 }
-                key = text;
+            }
+            if (key == null)
+            {
+                if (oldLang == "en" ||
+                    oldLang == "ko")
+                {
+                    var table = oldLang == "en"
+                        ? En : Ko;
+                    key = ReverseLookup(table, text);
+                    if (key == null)
+                    {
+                        // Ambiguous (or unknown).
+                        // Still convert when every
+                        // candidate key translates
+                        // to the same new text
+                        // (en "Settings" -> ko
+                        // 설정 either way); the
+                        // key itself stays
+                        // unremembered.
+                        string common =
+                            CommonTranslation(
+                                table, text);
+                        if (common != null)
+                        {
+                            control.Text = common;
+                        }
+                        return;
+                    }
+                }
+                else
+                {
+                    // From Japanese the text IS
+                    // the key; only re-text
+                    // known keys.
+                    if (!En.ContainsKey(text) &&
+                        !Ko.ContainsKey(text))
+                    {
+                        return;
+                    }
+                    key = text;
+                }
+                KnownKeys.Remove(control);
+                KnownKeys.Add(control, key);
             }
             control.Text = T(key);
         }
 
+        // The Japanese key for a translated
+        // value, or null when the value is
+        // unknown OR shared by several keys
+        // (ambiguous: see ApplyText).
         private static string ReverseLookup(
             Dictionary<string, string> table,
             string value)
         {
+            string found = null;
             foreach (var pair in table)
             {
                 if (pair.Value == value)
                 {
-                    return pair.Key;
+                    if (found != null)
+                    {
+                        return null;
+                    }
+                    found = pair.Key;
                 }
             }
-            return null;
+            return found;
+        }
+
+        // The new-language text shared by
+        // every key whose old-language value
+        // is `value`, or null when there is
+        // no such key or the candidates
+        // disagree in the new language.
+        private static string CommonTranslation(
+            Dictionary<string, string> table,
+            string value)
+        {
+            string common = null;
+            foreach (var pair in table)
+            {
+                if (pair.Value != value) continue;
+                string next = T(pair.Key);
+                if (common == null)
+                {
+                    common = next;
+                }
+                else if (common != next)
+                {
+                    return null;
+                }
+            }
+            return common;
         }
 
         private static readonly

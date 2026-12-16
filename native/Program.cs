@@ -70,8 +70,41 @@ namespace Twui
                         string name =
                             new AssemblyName(args.Name)
                                 .Name;
+                        // The assembly name must be
+                        // a plain file name: never
+                        // let it walk out of the
+                        // system folder.
+                        if (string.IsNullOrEmpty(
+                                name) ||
+                            name.IndexOfAny(
+                                Path
+                                .GetInvalidFileNameChars())
+                                >= 0 ||
+                            name != Path.GetFileName(
+                                name))
+                        {
+                            return null;
+                        }
                         string path = Path.Combine(
                             systemDir, name + ".dll");
+                        string fullSystem =
+                            Path.GetFullPath(
+                                systemDir)
+                            .TrimEnd(
+                                Path
+                                .DirectorySeparatorChar,
+                                Path
+                                .AltDirectorySeparatorChar)
+                            + Path
+                                .DirectorySeparatorChar;
+                        if (!Path.GetFullPath(path)
+                                .StartsWith(
+                                    fullSystem,
+                                    StringComparison
+                                        .OrdinalIgnoreCase))
+                        {
+                            return null;
+                        }
                         return File.Exists(path)
                             ? Assembly.LoadFrom(path)
                             : null;
@@ -170,6 +203,20 @@ namespace Twui
         private const string FileName =
             "app-settings.json";
 
+        // Settings are proper JSON: string values
+        // may contain spaces (a download folder,
+        // a font family), so the file is parsed,
+        // never whitespace-stripped. Files written
+        // by older builds were not escaped (a raw
+        // "C:\Users\..." is not valid JSON), so a
+        // parse failure falls back to a tolerant
+        // scan that still preserves spaces inside
+        // string values and keeps unknown
+        // backslash sequences (path separators)
+        // intact.
+        private const int MaxSettingsBytes =
+            1024 * 1024;
+
         public static AppSettings Load(string stateDir)
         {
             var settings = new AppSettings();
@@ -177,182 +224,298 @@ namespace Twui
             {
                 string path = Path.Combine(
                     stateDir, FileName);
-                if (File.Exists(path))
+                if (!File.Exists(path) ||
+                    new FileInfo(path).Length >
+                        MaxSettingsBytes)
                 {
-                    string text = File.ReadAllText(path)
-                        .Replace(" ", "").Replace("\n", "")
-                        .Replace("\r", "").Replace("\t", "");
-                    if (text.Contains(
-                        "\"checkUpdatesOnStartup\":false"))
-                    {
-                        settings.CheckUpdatesOnStartup =
-                            false;
-                    }
-                    settings.WindowBounds =
-                        ExtractString(text,
-                            "windowBounds");
-                    int zoom = ExtractInt(text,
-                        "zoomPercent");
-                    if (zoom >= 50 && zoom <= 200)
-                    {
-                        settings.ZoomPercent = zoom;
-                    }
-                    string dlMode = ExtractString(
-                        text, "downloadMode");
-                    if (dlMode == "ask" ||
-                        dlMode == "fixed")
-                    {
-                        settings.DownloadMode = dlMode;
-                    }
-                    settings.DownloadDir =
-                        ExtractString(text,
-                            "downloadDir") ?? "";
-                    string fnId = ExtractString(
-                        text, "fileNameId");
-                    if (fnId == "full" ||
-                        fnId == "none" ||
-                        fnId == "short")
-                    {
-                        settings.FileNameId = fnId;
-                    }
-                    string pStyle = ExtractString(
-                        text, "prefsStyle");
-                    if (pStyle == "window" ||
-                        pStyle == "overlay")
-                    {
-                        settings.PrefsStyle = pStyle;
-                    }
-                    string pSize = ExtractString(
-                        text, "prefsSize");
-                    if (pSize == "small" ||
-                        pSize == "medium" ||
-                        pSize == "large")
-                    {
-                        settings.PrefsSize = pSize;
-                    }
-                    string bStyle = ExtractString(
-                        text, "bookmarkStyle");
-                    if (bStyle == "window" ||
-                        bStyle == "overlay")
-                    {
-                        settings.BookmarkStyle =
-                            bStyle;
-                    }
-                    string bSize = ExtractString(
-                        text, "bookmarkSize");
-                    if (bSize == "small" ||
-                        bSize == "medium" ||
-                        bSize == "large")
-                    {
-                        settings.BookmarkSize =
-                            bSize;
-                    }
-                    string lang = ExtractString(
-                        text, "language");
-                    if (lang == "en" || lang == "ko" ||
-                        lang == "ja")
-                    {
-                        settings.Language = lang;
-                    }
-                    settings.FontFamily =
-                        ExtractString(text,
-                            "fontFamily") ?? "";
-                    settings.FavoriteFonts =
-                        ExtractString(text,
-                            "favoriteFonts") ?? "";
-                    int navSp = ExtractInt(text,
-                        "navSpacing");
-                    if (navSp >= 32 && navSp <= 80)
-                    {
-                        settings.NavSpacing = navSp;
-                    }
-                    string accent = ExtractString(
-                        text, "accentColor");
-                    if (Theme.IsValidHex(accent))
-                    {
-                        settings.AccentColor = accent;
-                    }
-                    if (text.Contains(
-                        "\"suspendOnMinimize\":false"))
-                    {
-                        settings.SuspendOnMinimize =
-                            false;
-                    }
-                    if (text.Contains(
-                        "\"alwaysOnTop\":true"))
-                    {
-                        settings.AlwaysOnTop = true;
-                    }
-                    int opacity = ExtractInt(text,
-                        "opacityPercent");
-                    if (opacity >= 40 &&
-                        opacity <= 100)
-                    {
-                        settings.OpacityPercent =
-                            opacity;
-                    }
-                    if (text.Contains(
-                        "\"imageViewer\":false"))
-                    {
-                        settings.ImageViewer = false;
-                    }
-                    if (text.Contains(
-                        "\"localBookmarks\":false"))
-                    {
-                        settings.LocalBookmarks =
-                            false;
-                    }
-                    if (text.Contains(
-                        "\"bookmarkSaveMedia\":false"))
-                    {
-                        settings.BookmarkSaveMedia =
-                            false;
-                    }
-                    if (text.Contains(
-                        "\"bookmarkClickViewer\":false"))
-                    {
-                        settings.BookmarkClickViewer =
-                            false;
-                    }
-                    if (text.Contains(
-                        "\"bookmarkGallery\":true"))
-                    {
-                        settings.BookmarkGallery =
-                            true;
-                    }
-                    if (text.Contains(
-                        "\"bookmarkSortAsc\":true"))
-                    {
-                        settings.BookmarkSortAsc =
-                            true;
-                    }
+                    return settings;
                 }
+                string text = File.ReadAllText(
+                    path, Encoding.UTF8);
+                Dictionary<string, object> dict =
+                    null;
+                try
+                {
+                    dict = new JavaScriptSerializer
+                    {
+                        MaxJsonLength =
+                            MaxSettingsBytes,
+                    }.Deserialize<
+                        Dictionary<string, object>>(
+                            text);
+                }
+                catch { dict = null; }
+                settings.CheckUpdatesOnStartup =
+                    GetBool(dict, text,
+                        "checkUpdatesOnStartup",
+                        true);
+                settings.WindowBounds =
+                    GetString(dict, text,
+                        "windowBounds");
+                int zoom = GetInt(dict, text,
+                    "zoomPercent", -1);
+                if (zoom >= 50 && zoom <= 200)
+                {
+                    settings.ZoomPercent = zoom;
+                }
+                string dlMode = GetString(
+                    dict, text, "downloadMode");
+                if (dlMode == "ask" ||
+                    dlMode == "fixed")
+                {
+                    settings.DownloadMode = dlMode;
+                }
+                settings.DownloadDir =
+                    GetString(dict, text,
+                        "downloadDir");
+                string fnId = GetString(
+                    dict, text, "fileNameId");
+                if (fnId == "full" ||
+                    fnId == "none" ||
+                    fnId == "short")
+                {
+                    settings.FileNameId = fnId;
+                }
+                string pStyle = GetString(
+                    dict, text, "prefsStyle");
+                if (pStyle == "window" ||
+                    pStyle == "overlay")
+                {
+                    settings.PrefsStyle = pStyle;
+                }
+                string pSize = GetString(
+                    dict, text, "prefsSize");
+                if (pSize == "small" ||
+                    pSize == "medium" ||
+                    pSize == "large")
+                {
+                    settings.PrefsSize = pSize;
+                }
+                string bStyle = GetString(
+                    dict, text, "bookmarkStyle");
+                if (bStyle == "window" ||
+                    bStyle == "overlay")
+                {
+                    settings.BookmarkStyle =
+                        bStyle;
+                }
+                string bSize = GetString(
+                    dict, text, "bookmarkSize");
+                if (bSize == "small" ||
+                    bSize == "medium" ||
+                    bSize == "large")
+                {
+                    settings.BookmarkSize =
+                        bSize;
+                }
+                string lang = GetString(
+                    dict, text, "language");
+                if (lang == "en" || lang == "ko" ||
+                    lang == "ja")
+                {
+                    settings.Language = lang;
+                }
+                settings.FontFamily =
+                    GetString(dict, text,
+                        "fontFamily");
+                settings.FavoriteFonts =
+                    GetString(dict, text,
+                        "favoriteFonts");
+                int navSp = GetInt(dict, text,
+                    "navSpacing", -1);
+                if (navSp >= 32 && navSp <= 80)
+                {
+                    settings.NavSpacing = navSp;
+                }
+                string accent = GetString(
+                    dict, text, "accentColor");
+                if (Theme.IsValidHex(accent))
+                {
+                    settings.AccentColor = accent;
+                }
+                settings.SuspendOnMinimize =
+                    GetBool(dict, text,
+                        "suspendOnMinimize", true);
+                settings.AlwaysOnTop =
+                    GetBool(dict, text,
+                        "alwaysOnTop", false);
+                int opacity = GetInt(dict, text,
+                    "opacityPercent", -1);
+                if (opacity >= 40 &&
+                    opacity <= 100)
+                {
+                    settings.OpacityPercent =
+                        opacity;
+                }
+                settings.ImageViewer =
+                    GetBool(dict, text,
+                        "imageViewer", true);
+                settings.LocalBookmarks =
+                    GetBool(dict, text,
+                        "localBookmarks", true);
+                settings.BookmarkSaveMedia =
+                    GetBool(dict, text,
+                        "bookmarkSaveMedia", true);
+                settings.BookmarkClickViewer =
+                    GetBool(dict, text,
+                        "bookmarkClickViewer",
+                        true);
+                settings.BookmarkGallery =
+                    GetBool(dict, text,
+                        "bookmarkGallery", false);
+                settings.BookmarkSortAsc =
+                    GetBool(dict, text,
+                        "bookmarkSortAsc", false);
             }
             catch { /* defaults apply */ }
             return settings;
         }
 
-        private static int ExtractInt(
+        private static bool GetBool(
+            Dictionary<string, object> dict,
+            string text, string key, bool fallback)
+        {
+            if (dict != null)
+            {
+                object value;
+                if (dict.TryGetValue(key, out value) &&
+                    value is bool)
+                {
+                    return (bool)value;
+                }
+                return fallback;
+            }
+            return ExtractBool(text, key, fallback);
+        }
+
+        private static int GetInt(
+            Dictionary<string, object> dict,
+            string text, string key, int fallback)
+        {
+            if (dict != null)
+            {
+                object value;
+                if (dict.TryGetValue(key, out value) &&
+                    value != null)
+                {
+                    try
+                    {
+                        return Convert.ToInt32(value);
+                    }
+                    catch { return fallback; }
+                }
+                return fallback;
+            }
+            return ExtractInt(text, key, fallback);
+        }
+
+        private static string GetString(
+            Dictionary<string, object> dict,
             string text, string key)
         {
-            string marker = "\"" + key + "\":";
+            if (dict != null)
+            {
+                object value;
+                if (dict.TryGetValue(key, out value))
+                {
+                    string result =
+                        value as string ?? "";
+                    // An old unescaped file can
+                    // still parse as JSON when
+                    // every backslash happens to
+                    // form a valid escape
+                    // ("C:\new\folder" -> newline
+                    // + form feed). No settings
+                    // string legitimately holds
+                    // control characters, so fall
+                    // back to the tolerant scan,
+                    // which keeps the backslashes.
+                    foreach (char c in result)
+                    {
+                        if (c < ' ')
+                        {
+                            string legacy =
+                                ExtractString(
+                                    text, key);
+                            return legacy.Length > 0
+                                ? legacy : result;
+                        }
+                    }
+                    return result;
+                }
+                return "";
+            }
+            return ExtractString(text, key);
+        }
+
+        // Index of a legacy value: after
+        // "key" and its colon, skipping any
+        // whitespace around the colon. -1 when
+        // absent. (Whitespace inside the value
+        // itself is never touched.)
+        private static int FindValueStart(
+            string text, string key)
+        {
+            string marker = "\"" + key + "\"";
             int start = text.IndexOf(
                 marker, StringComparison.Ordinal);
             if (start < 0) return -1;
-            start += marker.Length;
+            int colon = text.IndexOf(
+                ':', start + marker.Length);
+            if (colon < 0) return -1;
+            int i = colon + 1;
+            while (i < text.Length &&
+                char.IsWhiteSpace(text[i]))
+            {
+                i++;
+            }
+            return i;
+        }
+
+        private static bool ExtractBool(
+            string text, string key, bool fallback)
+        {
+            int start = FindValueStart(text, key);
+            if (start < 0) return fallback;
+            if (string.Compare(text, start,
+                    "true", 0, 4,
+                    StringComparison.Ordinal) == 0)
+            {
+                return true;
+            }
+            if (string.Compare(text, start,
+                    "false", 0, 5,
+                    StringComparison.Ordinal) == 0)
+            {
+                return false;
+            }
+            return fallback;
+        }
+
+        private static int ExtractInt(
+            string text, string key, int fallback)
+        {
+            int start = FindValueStart(text, key);
+            if (start < 0) return fallback;
             int end = start;
-            while (end < text.Length &&
-                (char.IsDigit(text[end]) ||
-                    text[end] == '-'))
+            if (end < text.Length &&
+                text[end] == '-')
             {
                 end++;
             }
+            int digitsStart = end;
+            while (end < text.Length &&
+                char.IsDigit(text[end]))
+            {
+                end++;
+            }
+            if (end == digitsStart) return fallback;
             int value;
             if (!int.TryParse(
                 text.Substring(start, end - start),
                 out value))
             {
-                return -1;
+                return fallback;
             }
             return value;
         }
@@ -360,14 +523,92 @@ namespace Twui
         private static string ExtractString(
             string text, string key)
         {
-            string marker = "\"" + key + "\":\"";
-            int start = text.IndexOf(
-                marker, StringComparison.Ordinal);
-            if (start < 0) return "";
-            start += marker.Length;
-            int end = text.IndexOf('"', start);
-            if (end < 0) return "";
-            return text.Substring(start, end - start);
+            int start = FindValueStart(text, key);
+            if (start < 0 ||
+                start >= text.Length ||
+                text[start] != '"')
+            {
+                return "";
+            }
+            var sb = new StringBuilder();
+            for (int i = start + 1;
+                i < text.Length; i++)
+            {
+                char c = text[i];
+                if (c == '"')
+                {
+                    return sb.ToString();
+                }
+                if (c == '\\' &&
+                    i + 1 < text.Length)
+                {
+                    char next = text[i + 1];
+                    // Only the escapes an old
+                    // unescaped file can be
+                    // unambiguous about are
+                    // decoded; anything else
+                    // (e.g. the "\U" in
+                    // "C:\Users" or the "\n" in
+                    // "C:\new") is a path
+                    // separator plus a letter
+                    // and is kept as written.
+                    if (next == '"' ||
+                        next == '\\' ||
+                        next == '/')
+                    {
+                        sb.Append(next);
+                        i++;
+                        continue;
+                    }
+                    sb.Append(c);
+                    continue;
+                }
+                sb.Append(c);
+            }
+            return "";
+        }
+
+        // A JSON string literal for a settings
+        // value, quotes included. Backslashes
+        // (paths), quotes and control characters
+        // are escaped so the value round-trips
+        // exactly, spaces and all.
+        private static string JsonEscape(
+            string value)
+        {
+            if (value == null) value = "";
+            var sb = new StringBuilder();
+            sb.Append('"');
+            foreach (char c in value)
+            {
+                switch (c)
+                {
+                    case '"': sb.Append("\\\""); break;
+                    case '\\': sb.Append("\\\\"); break;
+                    case '\n': sb.Append("\\n"); break;
+                    case '\r': sb.Append("\\r"); break;
+                    case '\t': sb.Append("\\t"); break;
+                    case '\b': sb.Append("\\b"); break;
+                    case '\f': sb.Append("\\f"); break;
+                    default:
+                        if (c < ' ')
+                        {
+                            sb.Append("\\u");
+                            sb.Append(
+                                ((int)c).ToString(
+                                    "x4",
+                                    CultureInfo
+                                        .InvariantCulture));
+                        }
+                        else
+                        {
+                            sb.Append(c);
+                        }
+                        break;
+                }
+            }
+            sb.Append('"');
+            return sb.ToString();
         }
 
         // Parse WindowBounds into a rectangle plus a
@@ -410,31 +651,31 @@ namespace Twui
                         ? "true" : "false") +
                     ",\n  \"zoomPercent\": " +
                     ZoomPercent +
-                    ",\n  \"downloadMode\": \"" +
-                    DownloadMode +
-                    "\",\n  \"downloadDir\": \"" +
-                    DownloadDir +
-                    "\",\n  \"fileNameId\": \"" +
-                    FileNameId +
-                    "\",\n  \"prefsStyle\": \"" +
-                    PrefsStyle +
-                    "\",\n  \"prefsSize\": \"" +
-                    PrefsSize +
-                    "\",\n  \"bookmarkStyle\": \"" +
-                    BookmarkStyle +
-                    "\",\n  \"bookmarkSize\": \"" +
-                    BookmarkSize +
-                    "\",\n  \"language\": \"" +
-                    Language +
-                    "\",\n  \"fontFamily\": \"" +
-                    FontFamily +
-                    "\",\n  \"favoriteFonts\": \"" +
-                    FavoriteFonts +
-                    "\",\n  \"navSpacing\": " +
+                    ",\n  \"downloadMode\": " +
+                    JsonEscape(DownloadMode) +
+                    ",\n  \"downloadDir\": " +
+                    JsonEscape(DownloadDir) +
+                    ",\n  \"fileNameId\": " +
+                    JsonEscape(FileNameId) +
+                    ",\n  \"prefsStyle\": " +
+                    JsonEscape(PrefsStyle) +
+                    ",\n  \"prefsSize\": " +
+                    JsonEscape(PrefsSize) +
+                    ",\n  \"bookmarkStyle\": " +
+                    JsonEscape(BookmarkStyle) +
+                    ",\n  \"bookmarkSize\": " +
+                    JsonEscape(BookmarkSize) +
+                    ",\n  \"language\": " +
+                    JsonEscape(Language) +
+                    ",\n  \"fontFamily\": " +
+                    JsonEscape(FontFamily) +
+                    ",\n  \"favoriteFonts\": " +
+                    JsonEscape(FavoriteFonts) +
+                    ",\n  \"navSpacing\": " +
                     NavSpacing +
-                    ",\n  \"accentColor\": \"" +
-                    AccentColor +
-                    "\",\n  \"suspendOnMinimize\": " +
+                    ",\n  \"accentColor\": " +
+                    JsonEscape(AccentColor) +
+                    ",\n  \"suspendOnMinimize\": " +
                     (SuspendOnMinimize
                         ? "true" : "false") +
                     ",\n  \"alwaysOnTop\": " +
@@ -460,8 +701,10 @@ namespace Twui
                     ",\n  \"bookmarkSortAsc\": " +
                     (BookmarkSortAsc
                         ? "true" : "false") +
-                    ",\n  \"windowBounds\": \"" +
-                    WindowBounds + "\"\n}\n");
+                    ",\n  \"windowBounds\": " +
+                    JsonEscape(WindowBounds) +
+                    "\n}\n",
+                    Encoding.UTF8);
             }
             catch { /* best-effort */ }
         }
@@ -513,7 +756,7 @@ namespace Twui
         // and strips the non-client area in
         // WM_NCCALCSIZE, so Aero Snap and the
         // native resize borders keep working.)
-        private const int TitleBarHeight = 48;
+        private const int TitleBarHeight = 40;
 
         private Panel _titleBar;
         // Page-requested fullscreen (the
@@ -567,6 +810,12 @@ namespace Twui
         // is just black for a second or two).
         private Panel _loading;
         private Panel _loadingSeg;
+        // Set when initialization fails: the
+        // reveal paths must not then show the
+        // (blank) WebView, and the error label
+        // replaces the loading bar.
+        private bool _initFailed;
+        private Label _initError;
         private Timer _loadingTimer;
         private int _loadingPos;
         // Media downloads: the tweet media the host
@@ -624,7 +873,8 @@ namespace Twui
             // are locked while the app runs.
             try
             {
-                if (File.Exists(Path.Combine(
+                if (Path.IsPathRooted(_stateDir) &&
+                    File.Exists(Path.Combine(
                     _stateDir, "reset-pending.txt")))
                 {
                     Directory.Delete(_stateDir, true);
@@ -740,6 +990,7 @@ namespace Twui
             // Keep the saved bounds current as the
             // window moves and when it closes.
             ResizeEnd += (s, e) => CaptureBounds();
+            Resize += (s, e) => { if (WindowState == FormWindowState.Maximized) CaptureBounds(); };
             FormClosing += (s, e) => CaptureBounds();
             try
             {
@@ -810,6 +1061,18 @@ namespace Twui
                     new Point(_loadingPos, 0);
             };
             _loadingTimer.Start();
+            _initError = new Label
+            {
+                Visible = false,
+                ForeColor =
+                    Color.FromArgb(231, 233, 234),
+                Font = new Font(
+                    "Yu Gothic UI", 11f),
+                TextAlign =
+                    ContentAlignment.MiddleCenter,
+                AutoSize = false,
+            };
+            Controls.Add(_initError);
 
             // Download progress overlay (top-right).
             // Hidden until the first download starts;
@@ -899,11 +1162,13 @@ namespace Twui
             };
             try
             {
-                var gear = SettingsForm
-                    .GearBitmap(Theme.Accent);
-                ((RoundButton)_settingsBtn)
-                    .GlyphImage = new Bitmap(
-                        gear, new Size(18, 18));
+                using (var gear = SettingsForm
+                    .GearBitmap(Theme.Accent))
+                {
+                    ((RoundButton)_settingsBtn)
+                        .GlyphImage = new Bitmap(
+                            gear, new Size(18, 18));
+                }
             }
             catch { /* text-only is fine */ }
             // A pill: corner radius = full height.
@@ -932,11 +1197,14 @@ namespace Twui
             };
             try
             {
-                var folder = BookmarkStore
-                    .FolderBitmap(Theme.Accent);
-                ((RoundButton)_bookmarksBtn)
-                    .GlyphImage = new Bitmap(
-                        folder, new Size(18, 18));
+                using (var folder = BookmarkStore
+                    .FolderBitmap(Theme.Accent))
+                {
+                    ((RoundButton)_bookmarksBtn)
+                        .GlyphImage = new Bitmap(
+                            folder,
+                            new Size(18, 18));
+                }
             }
             catch { /* text-only is fine */ }
             _bookmarksBtn.Region = Region.FromHrgn(
@@ -961,7 +1229,7 @@ namespace Twui
             var titleIcon = new PictureBox
             {
                 Size = new Size(30, 30),
-                Location = new Point(20, 9),
+                Location = new Point(20, 5),
                 SizeMode =
                     PictureBoxSizeMode.Zoom,
             };
@@ -1063,9 +1331,9 @@ namespace Twui
             _titleBar.Controls.Add(_reloadBtn);
             _titleBar.Controls.Add(_settingsBtn);
             _titleBar.Controls.Add(_bookmarksBtn);
-            _titleBar.Controls.Add(_captionMin);
-            _titleBar.Controls.Add(_captionMax);
-            _titleBar.Controls.Add(_captionClose);
+            Controls.Add(_captionMin);
+            Controls.Add(_captionMax);
+            Controls.Add(_captionClose);
             _titleBar.MouseDown +=
                 OnTitleBarMouseDown;
             titleText.MouseDown +=
@@ -1074,6 +1342,9 @@ namespace Twui
                 OnTitleBarMouseDown;
             Controls.Add(_titleBar);
             _titleBar.BringToFront();
+            _captionMin.BringToFront();
+            _captionMax.BringToFront();
+            _captionClose.BringToFront();
 
             LayoutTitleBar();
             LayoutWeb();
@@ -1094,8 +1365,9 @@ namespace Twui
         private void LayoutTitleBar()
         {
             if (_titleBar == null) return;
-            _titleBar.SetBounds(0, 0,
-                ClientSize.Width,
+            int edge = WindowState == FormWindowState.Normal ? 6 : 0;
+            _titleBar.SetBounds(edge, edge,
+                ClientSize.Width - edge * 2,
                 TitleBarHeight);
             // Left cluster: reload and settings
             // sit right of the wordmark,
@@ -1117,12 +1389,13 @@ namespace Twui
                             / 2);
             }
             int w = ClientSize.Width;
+            int top = 0;
             _captionClose.SetBounds(
-                w - 46, 0, 46, TitleBarHeight);
+                w - 46, top, 46, TitleBarHeight - top);
             _captionMax.SetBounds(
-                w - 92, 0, 46, TitleBarHeight);
+                w - 92, top, 46, TitleBarHeight - top);
             _captionMin.SetBounds(
-                w - 138, 0, 46, TitleBarHeight);
+                w - 138, top, 46, TitleBarHeight - top);
             _captionMax.Glyph =
                 WindowState ==
                     FormWindowState.Maximized
@@ -1308,6 +1581,21 @@ namespace Twui
                 }
                 catch { /* fall through */ }
             }
+            if (m.Msg == 0x84 && WindowState == FormWindowState.Normal)
+            {
+                int x = (short)(m.LParam.ToInt64() & 0xffff);
+                int y = (short)((m.LParam.ToInt64() >> 16) & 0xffff);
+                var pt = PointToClient(new Point(x, y));
+                int b = 8;
+                bool l = pt.X < b, r = pt.X >= ClientSize.Width - b;
+                bool t = pt.Y < b, bo = pt.Y >= ClientSize.Height - b;
+                int hit = 0;
+                if (t && l) hit = 13; else if (t && r) hit = 14;
+                else if (bo && l) hit = 16; else if (bo && r) hit = 17;
+                else if (l) hit = 10; else if (r) hit = 11;
+                else if (t) hit = 12; else if (bo) hit = 15;
+                if (hit != 0) { m.Result = (IntPtr)hit; return; }
+            }
             base.WndProc(ref m);
         }
 
@@ -1341,12 +1629,13 @@ namespace Twui
                         ClientSize.Height));
                 return;
             }
+            int edge = WindowState == FormWindowState.Normal ? 6 : 0;
             _web.SetBounds(
-                0, TitleBarHeight,
-                Math.Max(0, ClientSize.Width),
+                edge, TitleBarHeight,
+                Math.Max(0, ClientSize.Width - edge * 2),
                 Math.Max(0,
                     ClientSize.Height -
-                        TitleBarHeight));
+                        TitleBarHeight - edge));
         }
 
         // The page asked for (or left)
@@ -1427,14 +1716,30 @@ namespace Twui
 
         private void CenterLoading()
         {
-            if (_loading == null) return;
-            _loading.Location = new Point(
-                Math.Max(0,
-                    (ClientSize.Width -
-                        _loading.Width) / 2),
-                Math.Max(0,
-                    (ClientSize.Height -
-                        _loading.Height) / 2));
+            if (_loading != null)
+            {
+                _loading.Location = new Point(
+                    Math.Max(0,
+                        (ClientSize.Width -
+                            _loading.Width) / 2),
+                    Math.Max(0,
+                        (ClientSize.Height -
+                            _loading.Height) / 2));
+            }
+            if (_initError != null)
+            {
+                int w = Math.Max(200,
+                    Math.Min(720,
+                        ClientSize.Width - 40));
+                _initError.Size =
+                    new Size(w, 160);
+                _initError.Location = new Point(
+                    Math.Max(0,
+                        (ClientSize.Width - w) / 2),
+                    Math.Max(0,
+                        (ClientSize.Height -
+                            _initError.Height) / 2));
+            }
         }
 
         private void HideLoading()
@@ -1477,6 +1782,243 @@ namespace Twui
             return list;
         }
 
+        // --------------------------------------------------
+        // validation of page-supplied values
+        // --------------------------------------------------
+        // Everything the page posts (tweet ids,
+        // media urls, extensions) is untrusted:
+        // a compromised or spoofed page must not
+        // be able to turn it into a path outside
+        // the download/bookmark folders, an
+        // executable file, or a fetch of an
+        // arbitrary URL. Ids are digits only,
+        // extensions come from a media whitelist,
+        // and media URLs must be https on a
+        // twimg.com host.
+        private const int MaxMediaPayloadChars =
+            4 * 1024 * 1024;
+        private const int MaxSmallPayloadChars =
+            256 * 1024;
+        private const int MaxMediaItemsPerTweet = 16;
+        private const int MaxCachedTweets = 4000;
+        private const long MaxBookmarkMediaBytes =
+            512L * 1024 * 1024;
+        private const long MaxCopyImageBytes =
+            32L * 1024 * 1024;
+
+        private static bool IsValidNumericId(
+            string id)
+        {
+            if (string.IsNullOrEmpty(id) ||
+                id.Length > 25)
+            {
+                return false;
+            }
+            foreach (char c in id)
+            {
+                if (c < '0' || c > '9')
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static bool TryParseMediaUrl(
+            string url, out Uri uri)
+        {
+            uri = null;
+            if (string.IsNullOrEmpty(url) ||
+                url.Length > 4096 ||
+                !Uri.TryCreate(url,
+                    UriKind.Absolute, out uri))
+            {
+                return false;
+            }
+            if (uri.Scheme != Uri.UriSchemeHttps ||
+                !uri.IsDefaultPort ||
+                !string.IsNullOrEmpty(uri.UserInfo))
+            {
+                return false;
+            }
+            string host = uri.Host;
+            return host == "twimg.com" ||
+                host.EndsWith(".twimg.com",
+                    StringComparison.Ordinal);
+        }
+
+        private static bool IsAllowedMediaUrl(
+            string url)
+        {
+            Uri uri;
+            return TryParseMediaUrl(url, out uri);
+        }
+
+        // A media extension from the whitelist,
+        // or ".bin" for anything else (including
+        // traversal attempts like "/../x.exe"
+        // and executable extensions).
+        private static string NormalizeExt(
+            string ext)
+        {
+            if (string.IsNullOrEmpty(ext))
+            {
+                return ".bin";
+            }
+            ext = ext.Trim().ToLowerInvariant();
+            if (!ext.StartsWith(".",
+                    StringComparison.Ordinal))
+            {
+                ext = "." + ext;
+            }
+            switch (ext)
+            {
+                case ".jpg":
+                case ".jpeg":
+                case ".png":
+                case ".gif":
+                case ".webp":
+                case ".bmp":
+                case ".mp4":
+                case ".mov":
+                case ".m4v":
+                    return ext;
+                default:
+                    return ".bin";
+            }
+        }
+
+        // True when path resolves inside root
+        // (defense in depth behind the id and
+        // extension checks above).
+        private static bool IsPathUnder(
+            string path, string root)
+        {
+            try
+            {
+                string fullRoot =
+                    Path.GetFullPath(root).TrimEnd(
+                        Path.DirectorySeparatorChar,
+                        Path.AltDirectorySeparatorChar)
+                    + Path.DirectorySeparatorChar;
+                return Path.GetFullPath(path)
+                    .StartsWith(fullRoot,
+                        StringComparison
+                            .OrdinalIgnoreCase);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        // The bookmarks-media folder for one
+        // tweet, or null when the id is not a
+        // plain numeric tweet id.
+        private static string BookmarkMediaDir(
+            string id)
+        {
+            if (!IsValidNumericId(id) ||
+                string.IsNullOrEmpty(_stateDir))
+            {
+                return null;
+            }
+            string root = Path.Combine(
+                _stateDir, "bookmarks-media");
+            string dir = Path.Combine(root, id);
+            return IsPathUnder(dir, root)
+                ? dir : null;
+        }
+
+        // Read a response body with a hard size
+        // cap, so a hostile or broken server
+        // cannot exhaust memory/disk. Throws
+        // InvalidDataException past the cap.
+        private static async Task<byte[]>
+            ReadBytesLimitedAsync(
+                HttpContent content, long maxBytes)
+        {
+            if (content.Headers.ContentLength
+                    .HasValue &&
+                content.Headers.ContentLength.Value >
+                    maxBytes)
+            {
+                throw new InvalidDataException(
+                    "response too large");
+            }
+            using (var src = await content
+                .ReadAsStreamAsync())
+            using (var dst = new MemoryStream())
+            {
+                await CopyLimitedAsync(
+                    src, dst, maxBytes);
+                return dst.ToArray();
+            }
+        }
+
+        private static async Task<string>
+            ReadStringLimitedAsync(
+                HttpContent content, long maxBytes)
+        {
+            byte[] bytes = await
+                ReadBytesLimitedAsync(
+                    content, maxBytes);
+            return Encoding.UTF8.GetString(bytes);
+        }
+
+        private static async Task<long>
+            CopyLimitedAsync(
+                Stream src, Stream dst,
+                long maxBytes)
+        {
+            var buffer = new byte[81920];
+            long total = 0;
+            int read;
+            while ((read = await src.ReadAsync(
+                        buffer, 0, buffer.Length))
+                    > 0)
+            {
+                total += read;
+                if (total > maxBytes)
+                {
+                    throw new InvalidDataException(
+                        "response too large");
+                }
+                await dst.WriteAsync(
+                    buffer, 0, read);
+            }
+            return total;
+        }
+
+        // Escape a value for embedding inside a
+        // single-quoted JS string literal.
+        private static string EscapeJsSingleQuoted(
+            string value)
+        {
+            if (string.IsNullOrEmpty(value))
+            {
+                return "";
+            }
+            if (value.Length > 200)
+            {
+                value = value.Substring(0, 200);
+            }
+            var sb = new StringBuilder();
+            foreach (char c in value)
+            {
+                if (c == '\\' || c == '\'')
+                {
+                    sb.Append('\\');
+                    sb.Append(c);
+                }
+                else if (c >= ' ')
+                {
+                    sb.Append(c);
+                }
+            }
+            return sb.ToString();
+        }
+
         // Media maps posted by the in-page sniffer
         // (media-sniff.js): {"users": {id: name},
         // "tweets": {id: {"author": id, "items":
@@ -1486,12 +2028,24 @@ namespace Twui
         {
             try
             {
-                var ser = new JavaScriptSerializer();
+                if (string.IsNullOrEmpty(payload) ||
+                    payload.Length >
+                        MaxMediaPayloadChars)
+                {
+                    return;
+                }
+                var ser = new JavaScriptSerializer
+                {
+                    MaxJsonLength =
+                        MaxMediaPayloadChars,
+                    RecursionLimit = 32,
+                };
                 var root = ser.DeserializeObject(
                     payload)
                     as Dictionary<string, object>;
                 if (root == null) return;
                 int added = 0;
+                int total = 0;
                 lock (_mediaCache)
                 {
                     object usersObj;
@@ -1503,12 +2057,35 @@ namespace Twui
                                 string, object>;
                         if (users != null)
                         {
+                            int seen = 0;
                             foreach (var kv in users)
                             {
+                                if (++seen > 1000)
+                                {
+                                    break;
+                                }
                                 var name =
                                     kv.Value as string;
-                                if (name != null)
+                                if (name != null &&
+                                    IsValidNumericId(
+                                        kv.Key))
                                 {
+                                    if (name.Length >
+                                        100)
+                                    {
+                                        name = name
+                                            .Substring(
+                                                0, 100);
+                                    }
+                                    if (!_userNames
+                                            .ContainsKey(
+                                                kv.Key) &&
+                                        _userNames.Count >=
+                                            MaxCachedTweets)
+                                    {
+                                        _userNames
+                                            .Clear();
+                                    }
                                     _userNames[
                                         kv.Key] = name;
                                 }
@@ -1524,8 +2101,13 @@ namespace Twui
                                 string, object>;
                         if (tweets != null)
                         {
+                            int seen = 0;
                             foreach (var kv in tweets)
                             {
+                                if (++seen > 1000)
+                                {
+                                    break;
+                                }
                                 if (MergeTweetMedia(
                                     kv.Key, kv.Value))
                                 {
@@ -1534,12 +2116,13 @@ namespace Twui
                             }
                         }
                     }
+                    total = _mediaCache.Count;
                 }
                 if (added > 0)
                 {
                     Log("native: media map: +" +
                         added + " (total " +
-                        _mediaCache.Count + ")");
+                        total + ")");
                 }
             }
             catch { /* a bad map is ignored */ }
@@ -1550,6 +2133,10 @@ namespace Twui
         private bool MergeTweetMedia(
             string tweetId, object entryObj)
         {
+            if (!IsValidNumericId(tweetId))
+            {
+                return false;
+            }
             var entry = entryObj
                 as Dictionary<string, object>;
             if (entry == null) return false;
@@ -1569,6 +2156,15 @@ namespace Twui
             TweetMedia tm;
             if (isNew)
             {
+                // Bound the cache: a long session
+                // must not grow it without limit.
+                // The sniffer re-reports what is
+                // on screen, so clearing is safe.
+                if (_mediaCache.Count >=
+                    MaxCachedTweets)
+                {
+                    _mediaCache.Clear();
+                }
                 tm = new TweetMedia();
                 _mediaCache[tweetId] = tm;
             }
@@ -1581,10 +2177,21 @@ namespace Twui
                 entry.TryGetValue(
                     "author", out authorObj))
             {
-                tm.AuthorId = authorObj as string;
+                string authorId =
+                    authorObj as string;
+                if (IsValidNumericId(authorId))
+                {
+                    tm.AuthorId = authorId;
+                }
             }
+            int seenItems = 0;
             foreach (var itemObj in arr)
             {
+                if (++seenItems > 32 ||
+                    tm.Items.Count >= 32)
+                {
+                    break;
+                }
                 var itemDict = itemObj
                     as Dictionary<string, object>;
                 if (itemDict == null) continue;
@@ -1595,7 +2202,10 @@ namespace Twui
                     continue;
                 }
                 var url = urlObj as string;
-                if (url == null) continue;
+                if (!IsAllowedMediaUrl(url))
+                {
+                    continue;
+                }
                 bool known = false;
                 foreach (var existing in tm.Items)
                 {
@@ -1608,13 +2218,19 @@ namespace Twui
                 if (known) continue;
                 object extObj;
                 object videoObj;
+                string ext = NormalizeExt(
+                    itemDict.TryGetValue(
+                            "ext", out extObj)
+                        ? extObj as string
+                        : null);
+                if (ext == ".bin")
+                {
+                    ext = ExtOfUrl(url);
+                }
                 tm.Items.Add(new MediaItem
                 {
                     Url = url,
-                    Ext = (itemDict.TryGetValue(
-                            "ext", out extObj)
-                        ? extObj as string
-                        : null) ?? ".bin",
+                    Ext = ext,
                     IsVideo = itemDict.TryGetValue(
                             "video", out videoObj) &&
                         videoObj is bool &&
@@ -1639,10 +2255,27 @@ namespace Twui
         {
             try
             {
+                if (string.IsNullOrEmpty(payload) ||
+                    payload.Length >
+                        MaxSmallPayloadChars)
+                {
+                    return;
+                }
                 bool create = payload.StartsWith(
                     "new:", StringComparison.Ordinal);
+                if (!create && !payload.StartsWith(
+                        "set:",
+                        StringComparison.Ordinal))
+                {
+                    return;
+                }
                 string json = payload.Substring(4);
-                var ser = new JavaScriptSerializer();
+                var ser = new JavaScriptSerializer
+                {
+                    MaxJsonLength =
+                        MaxSmallPayloadChars,
+                    RecursionLimit = 32,
+                };
                 var dict = ser.DeserializeObject(
                         json)
                     as Dictionary<string, object>;
@@ -1657,7 +2290,12 @@ namespace Twui
                 string id = str("id");
                 string folder = (str("folder") ?? "")
                     .Trim();
-                if (string.IsNullOrEmpty(id) ||
+                if (folder.Length > 100)
+                {
+                    folder = folder
+                        .Substring(0, 100).Trim();
+                }
+                if (!IsValidNumericId(id) ||
                     folder.Length == 0)
                 {
                     return;
@@ -1670,10 +2308,28 @@ namespace Twui
                 {
                     on = (bool)onObj;
                 }
+                string author = str("author");
+                if (author != null &&
+                    author.Length > 100)
+                {
+                    author =
+                        author.Substring(0, 100);
+                }
+                string text = str("text");
+                if (text != null &&
+                    text.Length > 30000)
+                {
+                    text = text.Substring(0, 30000);
+                }
+                string image = str("image");
+                if (!IsAllowedMediaUrl(image))
+                {
+                    image = null;
+                }
                 var before = _bookmarkStore.Find(id);
                 var item = _bookmarkStore
-                    .SetMembership(id, str("author"),
-                        str("text"), str("image"),
+                    .SetMembership(id, author,
+                        text, image,
                         folder, on);
                 if (item == null && before != null)
                 {
@@ -1699,7 +2355,9 @@ namespace Twui
                             AsObjectList(imgsObj))
                         {
                             var s = u as string;
-                            if (s != null)
+                            if (IsAllowedMediaUrl(s) &&
+                                domImages.Count <
+                                    MaxMediaItemsPerTweet)
                             {
                                 domImages.Add(s);
                             }
@@ -1768,8 +2426,18 @@ namespace Twui
                     {
                         try
                         {
-                            _web.CoreWebView2
-                                .Navigate(url);
+                            Uri uri;
+                            if (Uri.TryCreate(url,
+                                    UriKind.Absolute,
+                                    out uri) &&
+                                uri.Scheme ==
+                                    Uri.UriSchemeHttps &&
+                                IsXHost(uri.Host))
+                            {
+                                _web.CoreWebView2
+                                    .Navigate(
+                                        uri.AbsoluteUri);
+                            }
                         }
                         catch { /* not ready */ }
                         Activate();
@@ -1899,10 +2567,15 @@ namespace Twui
             if (item == null) return;
             try
             {
-                string dir = Path.Combine(
-                    _stateDir, "bookmarks-media",
-                    item.Id);
-                if (Directory.Exists(dir))
+                // The id becomes a directory name
+                // that is deleted recursively, so
+                // it must be a plain numeric tweet
+                // id resolving inside
+                // bookmarks-media.
+                string dir =
+                    BookmarkMediaDir(item.Id);
+                if (dir != null &&
+                    Directory.Exists(dir))
                 {
                     Directory.Delete(dir, true);
                 }
@@ -1920,6 +2593,18 @@ namespace Twui
         {
             try
             {
+                if (item == null)
+                {
+                    return;
+                }
+                string dir =
+                    BookmarkMediaDir(item.Id);
+                if (dir == null)
+                {
+                    Log("native: bookmark media: " +
+                        "rejected id " + item.Id);
+                    return;
+                }
                 var items =
                     await ResolveTweetMediaAsync(
                         item.Id, domImages);
@@ -1929,34 +2614,66 @@ namespace Twui
                         "none found for " + item.Id);
                     return;
                 }
-                string dir = Path.Combine(
-                    _stateDir, "bookmarks-media",
-                    item.Id);
                 Directory.CreateDirectory(dir);
                 var saved = new List<string>();
-                for (int i = 0;
-                    i < items.Count; i++)
+                int count = Math.Min(items.Count,
+                    MaxMediaItemsPerTweet);
+                for (int i = 0; i < count; i++)
                 {
+                    if (!IsAllowedMediaUrl(
+                            items[i].Url))
+                    {
+                        continue;
+                    }
                     string name = (i + 1) +
-                        items[i].Ext;
+                        NormalizeExt(items[i].Ext);
                     string path = Path.Combine(
                         dir, name);
-                    using (var resp = await _copyHttp
-                        .GetAsync(items[i].Url))
+                    if (!IsPathUnder(path, dir))
                     {
-                        resp.EnsureSuccessStatusCode();
-                        using (var src = await resp
-                            .Content
-                            .ReadAsStreamAsync())
-                        using (var dst =
-                            File.Create(path))
-                        {
-                            await src.CopyToAsync(dst);
-                        }
+                        continue;
                     }
-                    saved.Add(Path.Combine(
-                        "bookmarks-media", item.Id,
-                        name));
+                    try
+                    {
+                        using (var resp = await
+                            _copyHttp.GetAsync(
+                                items[i].Url,
+                                HttpCompletionOption
+                                    .ResponseHeadersRead))
+                        {
+                            resp
+                                .EnsureSuccessStatusCode();
+                            using (var src = await resp
+                                .Content
+                                .ReadAsStreamAsync())
+                            using (var dst =
+                                File.Create(path))
+                            {
+                                await CopyLimitedAsync(
+                                    src, dst,
+                                    MaxBookmarkMediaBytes);
+                            }
+                        }
+                        saved.Add(Path.Combine(
+                            "bookmarks-media",
+                            item.Id, name));
+                    }
+                    catch (Exception ex)
+                    {
+                        // Drop the partial file and
+                        // keep going with the rest.
+                        try
+                        {
+                            if (File.Exists(path))
+                            {
+                                File.Delete(path);
+                            }
+                        }
+                        catch { /* inert leftover */ }
+                        Log("native: bookmark " +
+                            "media item failed: " +
+                            ex.Message);
+                    }
                 }
                 // The item may have been removed
                 // while downloading; only record
@@ -1969,17 +2686,21 @@ namespace Twui
                     Log("native: bookmark media: " +
                         saved.Count +
                         " file(s) for " + item.Id);
-                    BeginInvoke(new Action(() =>
+                    if (!IsDisposed &&
+                        IsHandleCreated)
                     {
-                        if (_bookmarksForm != null &&
-                            !_bookmarksForm
-                                .IsDisposed &&
-                            _bookmarksForm.Visible)
+                        BeginInvoke(new Action(() =>
                         {
-                            _bookmarksForm
-                                .RefreshAll();
-                        }
-                    }));
+                            if (_bookmarksForm != null &&
+                                !_bookmarksForm
+                                    .IsDisposed &&
+                                _bookmarksForm.Visible)
+                            {
+                                _bookmarksForm
+                                    .RefreshAll();
+                            }
+                        }));
+                    }
                 }
             }
             catch (Exception ex)
@@ -1998,6 +2719,10 @@ namespace Twui
                 string id, List<string> domImages)
         {
             var items = new List<MediaItem>();
+            if (!IsValidNumericId(id))
+            {
+                return items;
+            }
             lock (_mediaCache)
             {
                 TweetMedia tm;
@@ -2019,6 +2744,11 @@ namespace Twui
                         if (!_mediaCache
                             .TryGetValue(id, out tm))
                         {
+                            if (_mediaCache.Count >=
+                                MaxCachedTweets)
+                            {
+                                _mediaCache.Clear();
+                            }
                             tm = new TweetMedia();
                             _mediaCache[id] = tm;
                         }
@@ -2050,6 +2780,12 @@ namespace Twui
             {
                 foreach (var url in domImages)
                 {
+                    if (!IsAllowedMediaUrl(url) ||
+                        items.Count >=
+                            MaxMediaItemsPerTweet)
+                    {
+                        continue;
+                    }
                     items.Add(new MediaItem
                     {
                         Url = url,
@@ -2081,6 +2817,8 @@ namespace Twui
                     "10.0; Win64; x64) twui");
             http.DefaultRequestHeaders.Referrer =
                 new Uri("https://x.com/");
+            http.Timeout =
+                TimeSpan.FromMinutes(5);
             return http;
         }
 
@@ -2096,8 +2834,19 @@ namespace Twui
             bool ok = false;
             try
             {
-                var ser =
-                    new JavaScriptSerializer();
+                if (string.IsNullOrEmpty(payload) ||
+                    payload.Length >
+                        MaxSmallPayloadChars)
+                {
+                    throw new InvalidDataException(
+                        "payload too large");
+                }
+                var ser = new JavaScriptSerializer
+                {
+                    MaxJsonLength =
+                        MaxSmallPayloadChars,
+                    RecursionLimit = 32,
+                };
                 var dict = ser.DeserializeObject(
                         payload)
                     as Dictionary<string, object>;
@@ -2112,14 +2861,22 @@ namespace Twui
                     }
                 }
                 Uri uri;
-                if (url != null &&
-                    Uri.TryCreate(url,
-                        UriKind.Absolute, out uri) &&
-                    uri.Host ==
-                        "pbs.twimg.com")
+                if (TryParseMediaUrl(url, out uri) &&
+                    uri.Host == "pbs.twimg.com")
                 {
-                    byte[] bytes = await _copyHttp
-                        .GetByteArrayAsync(uri);
+                    byte[] bytes;
+                    using (var resp = await _copyHttp
+                        .GetAsync(uri,
+                            HttpCompletionOption
+                                .ResponseHeadersRead))
+                    {
+                        resp
+                            .EnsureSuccessStatusCode();
+                        bytes = await
+                            ReadBytesLimitedAsync(
+                                resp.Content,
+                                MaxCopyImageBytes);
+                    }
                     using (var ms =
                         new MemoryStream(bytes))
                     using (var img =
@@ -2175,6 +2932,18 @@ namespace Twui
         private async void HandleDownloadMessage(
             string payload)
         {
+          // async void: nothing may escape, or
+          // the process dies on a bad payload.
+          try
+          {
+            if (string.IsNullOrEmpty(payload) ||
+                payload.Length >
+                    MaxSmallPayloadChars)
+            {
+                Log("native: download payload " +
+                    "rejected (size)");
+                return;
+            }
             Log("native: download payload len=" +
                 payload.Length + " head=" +
                 (payload.Length > 160
@@ -2189,8 +2958,12 @@ namespace Twui
             string diagSrcs = "";
             try
             {
-                var ser =
-                    new JavaScriptSerializer();
+                var ser = new JavaScriptSerializer
+                {
+                    MaxJsonLength =
+                        MaxSmallPayloadChars,
+                    RecursionLimit = 32,
+                };
                 var dict = ser.DeserializeObject(
                     payload)
                     as Dictionary<string, object>;
@@ -2274,7 +3047,9 @@ namespace Twui
                             AsObjectList(imgsObj))
                         {
                             var s = u as string;
-                            if (s != null)
+                            if (s != null &&
+                                images.Count <
+                                    MaxMediaItemsPerTweet)
                             {
                                 images.Add(s);
                             }
@@ -2283,6 +3058,25 @@ namespace Twui
                 }
             }
             catch { /* fall through with what we have */ }
+            if (!IsValidNumericId(id))
+            {
+                // A non-numeric id must never reach
+                // a file name, the cache, or the
+                // syndication URL. The DOM image
+                // fallback below can still run.
+                id = null;
+            }
+            if (authorName != null &&
+                authorName.Length > 100)
+            {
+                authorName =
+                    authorName.Substring(0, 100);
+            }
+            if (diagSrcs.Length > 500)
+            {
+                diagSrcs =
+                    diagSrcs.Substring(0, 500);
+            }
 
             // Media the page fetched directly for
             // this tweet (the syndication endpoint)
@@ -2355,6 +3149,11 @@ namespace Twui
                         if (!_mediaCache.TryGetValue(
                             id, out tm))
                         {
+                            if (_mediaCache.Count >=
+                                MaxCachedTweets)
+                            {
+                                _mediaCache.Clear();
+                            }
                             tm = new TweetMedia();
                             _mediaCache[id] = tm;
                         }
@@ -2408,6 +3207,32 @@ namespace Twui
                     });
                 }
             }
+            // Final gate whatever the source was
+            // (cache, syndication, DOM fallback):
+            // https twimg URLs only, whitelisted
+            // extensions, bounded count.
+            var validItems = new List<MediaItem>();
+            foreach (var item in items)
+            {
+                if (validItems.Count >=
+                        MaxMediaItemsPerTweet ||
+                    !IsAllowedMediaUrl(item.Url))
+                {
+                    continue;
+                }
+                string ext = NormalizeExt(item.Ext);
+                if (ext == ".bin")
+                {
+                    ext = ExtOfUrl(item.Url);
+                }
+                validItems.Add(new MediaItem
+                {
+                    Url = item.Url,
+                    Ext = ext,
+                    IsVideo = item.IsVideo,
+                });
+            }
+            items = validItems;
             if (items.Count == 0)
             {
                 ShowDlNotice(
@@ -2452,7 +3277,16 @@ namespace Twui
             for (int i = 0; i < items.Count; i++)
             {
                 string fileName = prefix +
-                    (i + 1) + items[i].Ext;
+                    (i + 1) +
+                    NormalizeExt(items[i].Ext);
+                // Must stay a single file name
+                // inside the download folder.
+                fileName =
+                    Path.GetFileName(fileName);
+                if (string.IsNullOrEmpty(fileName))
+                {
+                    continue;
+                }
                 var job = new DownloadJob
                 {
                     Url = items[i].Url,
@@ -2468,6 +3302,18 @@ namespace Twui
             Log("native: download: queued " +
                 items.Count + " file(s) for tweet " +
                 (id ?? "?"));
+          }
+          catch (Exception ex)
+          {
+            Log("native: download failed: " +
+                ex.Message);
+            try
+            {
+                ShowDlNotice(Loc.T(
+                    "メディアが見つかりませんでした"));
+            }
+            catch { /* notice is cosmetic */ }
+          }
         }
 
         private static readonly HttpClient _syndHttp =
@@ -2549,17 +3395,34 @@ namespace Twui
         {
             try
             {
+                if (!IsValidNumericId(id))
+                {
+                    return null;
+                }
                 string token = SyndicationToken(id);
                 string url =
                     "https://cdn.syndication" +
                     ".twimg.com/tweet-result?id=" +
-                    id + "&lang=en&token=" + token;
+                    Uri.EscapeDataString(id) +
+                    "&lang=en&token=" +
+                    Uri.EscapeDataString(token);
                 string json;
                 using (var resp = await _syndHttp
-                    .GetAsync(url))
+                    .GetAsync(url,
+                        HttpCompletionOption
+                            .ResponseHeadersRead))
                 {
-                    json = await resp.Content
-                        .ReadAsStringAsync();
+                    if (!resp.IsSuccessStatusCode)
+                    {
+                        Log("native: syndication: " +
+                            "HTTP " +
+                            (int)resp.StatusCode);
+                        return null;
+                    }
+                    json = await
+                        ReadStringLimitedAsync(
+                            resp.Content,
+                            2 * 1024 * 1024);
                     Log("native: syndication: " +
                         "HTTP " +
                         (int)resp.StatusCode +
@@ -2568,7 +3431,8 @@ namespace Twui
                 }
                 var ser = new JavaScriptSerializer
                 {
-                    MaxJsonLength = int.MaxValue,
+                    MaxJsonLength = 2 * 1024 * 1024,
+                    RecursionLimit = 32,
                 };
                 var root = ser.DeserializeObject(
                     json)
@@ -2594,8 +3458,17 @@ namespace Twui
                         if (user.TryGetValue(
                             "screen_name", out sn))
                         {
-                            tm.AuthorScreenName =
+                            string screenName =
                                 sn as string;
+                            if (screenName != null &&
+                                screenName.Length > 100)
+                            {
+                                screenName =
+                                    screenName
+                                        .Substring(0, 100);
+                            }
+                            tm.AuthorScreenName =
+                                screenName;
                         }
                     }
                 }
@@ -2608,6 +3481,11 @@ namespace Twui
                         "mediaDetails=" + arr.Count);
                     foreach (var m in arr)
                     {
+                        if (tm.Items.Count >=
+                            MaxMediaItemsPerTweet)
+                        {
+                            break;
+                        }
                         var item = BuildSyndItem(
                             m as Dictionary<
                                 string, object>);
@@ -2658,7 +3536,7 @@ namespace Twui
                     "media_url_https", out urlObj)
                     ? urlObj as string
                     : null;
-                if (string.IsNullOrEmpty(url))
+                if (!IsAllowedMediaUrl(url))
                 {
                     return null;
                 }
@@ -2713,7 +3591,10 @@ namespace Twui
                         "url", out vUrlObj)
                         ? vUrlObj as string
                         : null;
-                    if (vUrl == null) continue;
+                    if (!IsAllowedMediaUrl(vUrl))
+                    {
+                        continue;
+                    }
                     long bitrate = 0;
                     object bObj;
                     if (variant.TryGetValue(
@@ -2762,23 +3643,78 @@ namespace Twui
         private static string SanitizeFileName(
             string name)
         {
-            foreach (char c in
-                Path.GetInvalidFileNameChars())
+            if (string.IsNullOrEmpty(name))
             {
-                name = name.Replace(c, '_');
+                return "user";
             }
-            return name;
+            var sb = new StringBuilder();
+            foreach (char c in name)
+            {
+                if (c < ' ' ||
+                    Array.IndexOf(
+                        Path
+                        .GetInvalidFileNameChars(),
+                        c) >= 0)
+                {
+                    sb.Append('_');
+                }
+                else
+                {
+                    sb.Append(c);
+                }
+                if (sb.Length >= 64)
+                {
+                    break;
+                }
+            }
+            // No leading/trailing dots or spaces
+            // ("." / ".." / "name. " tricks), and
+            // no Windows device names.
+            string result = sb.ToString()
+                .Trim(' ', '.');
+            if (result.Length == 0)
+            {
+                return "user";
+            }
+            string upper =
+                result.ToUpperInvariant();
+            if (upper == "CON" || upper == "PRN" ||
+                upper == "AUX" || upper == "NUL" ||
+                (upper.Length == 4 &&
+                    (upper.StartsWith("COM") ||
+                        upper.StartsWith("LPT")) &&
+                    upper[3] >= '1' &&
+                    upper[3] <= '9'))
+            {
+                result = "_" + result;
+            }
+            return result;
         }
 
         private static string ExtOfUrl(string url)
         {
-            string path = url.Split('?')[0];
+            if (string.IsNullOrEmpty(url))
+            {
+                return ".bin";
+            }
+            string path;
+            Uri uri;
+            if (Uri.TryCreate(url,
+                    UriKind.Absolute, out uri))
+            {
+                path = uri.AbsolutePath;
+            }
+            else
+            {
+                path = url.Split('?', '#')[0];
+            }
             int dot = path.LastIndexOf('.');
             int slash = path.LastIndexOf('/');
-            if (dot > slash && dot >= 0)
+            if (dot > slash && dot >= 0 &&
+                path.Length - dot <= 8)
             {
-                return path.Substring(dot)
-                    .ToLowerInvariant();
+                return NormalizeExt(
+                    path.Substring(dot));
             }
             return ".bin";
         }
@@ -3045,58 +3981,155 @@ namespace Twui
             catch { /* best-effort */ }
         }
 
+        // Log is called from the UI thread and
+        // from background work (bookmark media,
+        // downloads) alike; serialize the append
+        // so lines cannot interleave or collide
+        // on the file handle. The file is also
+        // rotated past a size cap so it cannot
+        // grow without bound, and embedded
+        // newlines are flattened so page-supplied
+        // text cannot forge log lines.
+        private static readonly object LogLock =
+            new object();
+        private static int _logWrites;
+
         private static void Log(string msg)
         {
             try
             {
-                File.AppendAllText(
-                    Path.Combine(_appDir, "login-debug.log"),
-                    DateTime.Now.ToString("HH:mm:ss") + " " +
-                    msg + "\r\n", Encoding.UTF8);
+                if (string.IsNullOrEmpty(_appDir))
+                {
+                    return;
+                }
+                if (msg == null) msg = "";
+                msg = msg.Replace('\r', ' ')
+                    .Replace('\n', ' ');
+                if (msg.Length > 4000)
+                {
+                    msg = msg.Substring(0, 4000);
+                }
+                string path = Path.Combine(
+                    _appDir, "login-debug.log");
+                lock (LogLock)
+                {
+                    if ((_logWrites++ % 50) == 0)
+                    {
+                        try
+                        {
+                            var info =
+                                new FileInfo(path);
+                            if (info.Exists &&
+                                info.Length >
+                                    5 * 1024 * 1024)
+                            {
+                                string old = Path
+                                    .Combine(_appDir,
+                                        "login-debug" +
+                                        ".old.log");
+                                if (File.Exists(old))
+                                {
+                                    File.Delete(old);
+                                }
+                                File.Move(path, old);
+                            }
+                        }
+                        catch
+                        {
+                            // Rotation is
+                            // best-effort; the
+                            // append below still
+                            // runs.
+                        }
+                    }
+                    File.AppendAllText(path,
+                        DateTime.Now.ToString(
+                            "HH:mm:ss") + " " +
+                        msg + "\r\n",
+                        Encoding.UTF8);
+                }
             }
             catch { /* logging must never crash the app */ }
         }
 
         private async void OnLoad(object sender, EventArgs e)
         {
-            // Apply a remembered maximized state now
-            // that the window exists (setting it in
-            // the constructor does not stick).
-            if (_restoreMaximized)
-            {
-                WindowState =
-                    FormWindowState.Maximized;
-            }
-            // Make WebView2's audio sessions show up as
-            // "twui" in the Windows volume mixer instead
-            // of "Microsoft Edge WebView2". All of that
-            // work runs on MixerBranding's own background
-            // thread; Start only arms its timer.
-            //
-            // DISABLED for now: the first background
-            // build started fine but the process died
-            // shortly after the window appeared, and the
-            // mixer passes are the prime suspect (an
-            // uncatchable fault inside a Core Audio call
-            // would kill the process without a managed
-            // exception). Re-enable once the crash point
-            // is identified from the log.
-            // MixerBranding.Start(Log); // crashes, investigating
+            // async void: nothing may escape.
             try
             {
+                // Apply a remembered maximized state now
+                // that the window exists (setting it in
+                // the constructor does not stick).
+                if (_restoreMaximized)
+                {
+                    WindowState =
+                        FormWindowState.Maximized;
+                }
+                // Make WebView2's audio sessions show up as
+                // "twui" in the Windows volume mixer instead
+                // of "Microsoft Edge WebView2". All of that
+                // work runs on MixerBranding's own background
+                // thread; Start only arms its timer.
+                //
+                // DISABLED for now: the first background
+                // build started fine but the process died
+                // shortly after the window appeared, and the
+                // mixer passes are the prime suspect (an
+                // uncatchable fault inside a Core Audio call
+                // would kill the process without a managed
+                // exception). Re-enable once the crash point
+                // is identified from the log.
+                // MixerBranding.Start(Log); // crashes, investigating
                 await InitAsync();
             }
             catch (Exception ex)
             {
+                // Initialization failure is a
+                // terminal state, not a black
+                // window with a spinning loading
+                // bar: stop the indicator, keep
+                // the (blank) WebView hidden so
+                // the reveal timers cannot show
+                // it, present the error in the
+                // window and a dialog, then exit
+                // so the user can relaunch once
+                // the profile is free.
+                _initFailed = true;
                 Log("native: init failed: " + ex);
-                MessageBox.Show(
-                    Loc.T(
+                string message = Loc.T(
                     "WebView2の初期化に失敗しました。\n" +
                     "Python版など他のtwuiが起動中の場合は、" +
                     "全部閉じてから起動し直してください。\n\n") +
-                    ex.Message,
-                    "twui", MessageBoxButtons.OK,
-                    MessageBoxIcon.Error);
+                    ex.Message;
+                try
+                {
+                    HideLoading();
+                    _web.Visible = false;
+                    if (_initError != null)
+                    {
+                        _initError.Text = message;
+                        CenterLoading();
+                        _initError.Visible = true;
+                        _initError.BringToFront();
+                    }
+                }
+                catch { /* dialog below still runs */ }
+                try
+                {
+                    MessageBox.Show(
+                        message,
+                        "twui", MessageBoxButtons.OK,
+                        MessageBoxIcon.Error);
+                }
+                catch { /* exiting anyway */ }
+                try
+                {
+                    if (!IsDisposed)
+                    {
+                        Close();
+                    }
+                }
+                catch { /* already gone */ }
             }
         }
 
@@ -3250,6 +4283,12 @@ namespace Twui
                 {
                     string msg =
                         a.TryGetWebMessageAsString();
+                    if (string.IsNullOrEmpty(msg) ||
+                        msg.Length >
+                            MaxMediaPayloadChars + 64)
+                    {
+                        return;
+                    }
                     if (msg == "twui:open-settings")
                     {
                         OpenPreferences();
@@ -3422,6 +4461,9 @@ namespace Twui
         private async void OnNavCompleted(object sender,
             CoreWebView2NavigationCompletedEventArgs a)
         {
+          // async void: nothing may escape.
+          try
+          {
             // A finished load settles the reload
             // button's spin (success or not).
             if (_reloadBtn != null)
@@ -3454,6 +4496,12 @@ namespace Twui
                 Log("native: inject failed: " + ex.Message);
             }
             RevealSoon();
+          }
+          catch (Exception ex)
+          {
+            Log("native: nav completed failed: " +
+                ex.Message);
+          }
         }
 
         // --------------------------------------------------
@@ -3513,8 +4561,8 @@ namespace Twui
                     _ = _web.ExecuteScriptAsync(
                         "window.__twuiSetNav && window.__twuiSetNav(" + _appSettings.NavSpacing + ");" + "window.__twuiSetFont && " +
                         "window.__twuiSetFont('" +
-                        _appSettings.FontFamily
-                            .Replace("'", "") +
+                        EscapeJsSingleQuoted(
+                            _appSettings.FontFamily) +
                         "')");
                     _ = _web.ExecuteScriptAsync(
                         "window.__twuiSetViewerEnabled " +
@@ -3595,70 +4643,194 @@ namespace Twui
                 .GetName().Version.Build;
         }
 
+        // Releases are tagged exactly
+        // "vbeta-N"; anything else is not a
+        // twui update, whatever digits it ends
+        // with.
         private static int ParseBeta(string tag)
         {
-            if (string.IsNullOrEmpty(tag)) return -1;
-            int i = tag.Length;
-            while (i > 0 && char.IsDigit(tag[i - 1])) i--;
+            if (string.IsNullOrEmpty(tag) ||
+                !tag.StartsWith("vbeta-",
+                    StringComparison.Ordinal))
+            {
+                return -1;
+            }
+            string rest = tag.Substring(6);
+            if (rest.Length == 0 || rest.Length > 6)
+            {
+                return -1;
+            }
+            foreach (char c in rest)
+            {
+                if (c < '0' || c > '9')
+                {
+                    return -1;
+                }
+            }
             int n;
-            return int.TryParse(
-                tag.Substring(i), out n) ? n : -1;
+            return int.TryParse(rest, out n) && n > 0
+                ? n : -1;
         }
 
         private void ReportUpdateStatus(string text)
         {
-            if (_aboutForm != null &&
-                _aboutForm.Visible)
+            try
             {
-                _aboutForm.SetUpdateStatus(text);
+                if (_aboutForm != null &&
+                    !_aboutForm.IsDisposed &&
+                    _aboutForm.Visible)
+                {
+                    _aboutForm.SetUpdateStatus(text);
+                }
             }
+            catch { /* status is cosmetic */ }
         }
+
+        // The installer URL must be exactly the
+        // expected asset of the expected release
+        // on github.com — the API response is
+        // not trusted to point the installer
+        // download (which is then executed)
+        // anywhere else.
+        private static bool IsValidUpdateUrl(
+            string url, int latest, string assetName)
+        {
+            Uri uri;
+            if (string.IsNullOrEmpty(url) ||
+                !Uri.TryCreate(url,
+                    UriKind.Absolute, out uri))
+            {
+                return false;
+            }
+            if (uri.Scheme != Uri.UriSchemeHttps ||
+                uri.Host != "github.com" ||
+                !uri.IsDefaultPort ||
+                !string.IsNullOrEmpty(uri.UserInfo))
+            {
+                return false;
+            }
+            string expected =
+                "/ruka9dx/twui/releases/download/" +
+                "vbeta-" + latest + "/" + assetName;
+            return string.Equals(uri.AbsolutePath,
+                expected,
+                StringComparison.Ordinal);
+        }
+
+        private const long MaxUpdateBytes =
+            200L * 1024 * 1024;
 
         private async Task CheckForUpdateAsync(bool manual)
         {
             if (_updateChecking) return;
             _updateChecking = true;
+            string installerPath = null;
             try
             {
                 string tag = null;
                 string url = null;
+                string assetName = null;
+                long assetSize = -1;
+                string assetDigest = null;
                 using (var http = new HttpClient())
                 {
                     http.DefaultRequestHeaders.UserAgent
                         .ParseAdd("twui-update-check");
                     http.Timeout =
                         TimeSpan.FromSeconds(15);
-                    var json = await http.GetStringAsync(
-                        "https://api.github.com/repos/" +
-                        "ruka9dx/twui/releases/latest");
-                    var root = new JavaScriptSerializer()
-                        .Deserialize<
-                            Dictionary<string, object>>(
-                            json);
-                    tag = root["tag_name"] as string;
-                    var assets = root.ContainsKey("assets")
-                        ? root["assets"] as ArrayList
-                        : null;
-                    if (assets != null)
+                    string json;
+                    using (var resp = await http
+                        .GetAsync(
+                            "https://api.github.com/" +
+                            "repos/ruka9dx/twui/" +
+                            "releases/latest",
+                            HttpCompletionOption
+                                .ResponseHeadersRead))
                     {
-                        foreach (var a in assets)
+                        resp
+                            .EnsureSuccessStatusCode();
+                        json = await
+                            ReadStringLimitedAsync(
+                                resp.Content,
+                                1024 * 1024);
+                    }
+                    var root = new JavaScriptSerializer
+                    {
+                        MaxJsonLength = 1024 * 1024,
+                        RecursionLimit = 32,
+                    }.Deserialize<
+                        Dictionary<string, object>>(
+                            json);
+                    if (root == null)
+                    {
+                        throw new InvalidDataException(
+                            "bad release data");
+                    }
+                    object tagObj;
+                    if (root.TryGetValue(
+                            "tag_name", out tagObj))
+                    {
+                        tag = tagObj as string;
+                    }
+                    int parsed = ParseBeta(tag);
+                    string expectedName = parsed > 0
+                        ? "twui-setup-vbeta-" +
+                            parsed + ".exe"
+                        : null;
+                    object assetsObj;
+                    var assets = root.TryGetValue(
+                            "assets", out assetsObj)
+                        ? AsObjectList(assetsObj)
+                        : new List<object>();
+                    foreach (var a in assets)
+                    {
+                        var d = a as
+                            Dictionary<string, object>;
+                        if (d == null) continue;
+                        object nameObj;
+                        var name = d.TryGetValue(
+                                "name", out nameObj)
+                            ? nameObj as string
+                            : null;
+                        // Exactly the installer for
+                        // this tag, not merely
+                        // something setup-like.
+                        if (expectedName == null ||
+                            name != expectedName)
                         {
-                            var d = a as
-                                Dictionary<string, object>;
-                            if (d == null) continue;
-                            var name =
-                                d["name"] as string;
-                            if (name != null &&
-                                name.StartsWith(
-                                    "twui-setup-") &&
-                                name.EndsWith(".exe"))
+                            continue;
+                        }
+                        object urlObj;
+                        url = d.TryGetValue(
+                                "browser_download_url",
+                                out urlObj)
+                            ? urlObj as string
+                            : null;
+                        assetName = name;
+                        object sizeObj;
+                        if (d.TryGetValue(
+                                "size", out sizeObj) &&
+                            sizeObj != null)
+                        {
+                            try
                             {
-                                url = d[
-                                    "browser_download_url"]
-                                    as string;
-                                break;
+                                assetSize =
+                                    Convert.ToInt64(
+                                        sizeObj);
+                            }
+                            catch
+                            {
+                                assetSize = -1;
                             }
                         }
+                        object digestObj;
+                        if (d.TryGetValue(
+                                "digest", out digestObj))
+                        {
+                            assetDigest =
+                                digestObj as string;
+                        }
+                        break;
                     }
                 }
                 int latest = ParseBeta(tag);
@@ -3683,11 +4855,31 @@ namespace Twui
                     }
                     return;
                 }
+                if (!IsValidUpdateUrl(
+                        url, latest, assetName) ||
+                    assetSize == 0 ||
+                    assetSize > MaxUpdateBytes)
+                {
+                    // A newer tag without the exact
+                    // expected installer asset is
+                    // not something to offer (let
+                    // alone execute).
+                    Log("native: update asset " +
+                        "rejected for vbeta-" +
+                        latest);
+                    if (manual)
+                    {
+                        ReportUpdateStatus(Loc.T(
+                            "確認できませんでした"));
+                    }
+                    return;
+                }
                 ReportUpdateStatus(
                     Loc.T("新しいバージョンがあります") +
                     ": vbeta-" + latest);
                 var owner = (Form)(
                     _aboutForm != null &&
+                    !_aboutForm.IsDisposed &&
                     _aboutForm.Visible
                         ? (object)_aboutForm
                         : this);
@@ -3702,34 +4894,141 @@ namespace Twui
                     Loc.T("アップデート"),
                     MessageBoxButtons.YesNo,
                     MessageBoxIcon.Information);
-                if (answer != DialogResult.Yes ||
-                    url == null)
+                if (answer != DialogResult.Yes)
                 {
                     return;
                 }
                 ReportUpdateStatus(Loc.T("ダウンロード中…"));
-                var path = Path.Combine(
-                    Path.GetTempPath(),
-                    "twui-setup-vbeta-" + latest +
-                    ".exe");
+                byte[] bytes;
                 using (var http = new HttpClient())
                 {
                     http.DefaultRequestHeaders.UserAgent
                         .ParseAdd("twui-update-check");
                     http.Timeout =
                         TimeSpan.FromMinutes(5);
-                    var bytes = await
-                        http.GetByteArrayAsync(url);
-                    File.WriteAllBytes(path, bytes);
+                    using (var resp = await http
+                        .GetAsync(url,
+                            HttpCompletionOption
+                                .ResponseHeadersRead))
+                    {
+                        resp
+                            .EnsureSuccessStatusCode();
+                        bytes = await
+                            ReadBytesLimitedAsync(
+                                resp.Content,
+                                MaxUpdateBytes);
+                    }
                 }
-                Log("native: update downloaded: " + path);
-                Process.Start(path);
+                // Verify before anything is
+                // executed: size matches the
+                // release metadata when present,
+                // the SHA-256 digest matches when
+                // GitHub provides one, and the
+                // payload at least looks like a
+                // Windows executable.
+                if (bytes.Length == 0 ||
+                    (assetSize > 0 &&
+                        bytes.Length != assetSize) ||
+                    bytes.Length < 2 ||
+                    bytes[0] != 0x4D ||
+                    bytes[1] != 0x5A)
+                {
+                    throw new InvalidDataException(
+                        "update size/format mismatch");
+                }
+                if (!string.IsNullOrEmpty(
+                        assetDigest))
+                {
+                    string expectedHash = null;
+                    if (assetDigest.StartsWith(
+                            "sha256:",
+                            StringComparison
+                                .OrdinalIgnoreCase))
+                    {
+                        expectedHash =
+                            assetDigest.Substring(7)
+                                .Trim();
+                    }
+                    string actualHash;
+                    using (var sha =
+                        SHA256.Create())
+                    {
+                        actualHash = BitConverter
+                            .ToString(
+                                sha.ComputeHash(bytes))
+                            .Replace("-", "");
+                    }
+                    if (expectedHash == null ||
+                        expectedHash.Length != 64 ||
+                        !string.Equals(actualHash,
+                            expectedHash,
+                            StringComparison
+                                .OrdinalIgnoreCase))
+                    {
+                        throw new
+                            InvalidDataException(
+                                "update digest " +
+                                "mismatch");
+                    }
+                    Log("native: update digest " +
+                        "verified");
+                }
+                else
+                {
+                    Log("native: update has no " +
+                        "digest; relying on https " +
+                        "origin, exact asset name " +
+                        "and size");
+                }
+                // Unpredictable name, created
+                // exclusively, so a pre-planted
+                // file in the temp folder cannot
+                // be what gets executed.
+                installerPath = Path.Combine(
+                    Path.GetTempPath(),
+                    "twui-setup-vbeta-" + latest +
+                    "-" + Guid.NewGuid()
+                        .ToString("N") + ".exe");
+                using (var fs = new FileStream(
+                    installerPath, FileMode.CreateNew,
+                    FileAccess.Write, FileShare.None))
+                {
+                    await fs.WriteAsync(
+                        bytes, 0, bytes.Length);
+                }
+                Log("native: update downloaded: " +
+                    installerPath);
+                var started = Process.Start(
+                    new ProcessStartInfo
+                    {
+                        FileName = installerPath,
+                        UseShellExecute = true,
+                    });
+                if (started == null)
+                {
+                    throw new InvalidOperationException(
+                        "installer did not start");
+                }
+                installerPath = null;
                 Application.Exit();
             }
             catch (Exception ex)
             {
                 Log("native: update check failed: " +
                     ex.Message);
+                if (installerPath != null)
+                {
+                    try
+                    {
+                        if (File.Exists(
+                                installerPath))
+                        {
+                            File.Delete(
+                                installerPath);
+                        }
+                    }
+                    catch { /* temp leftover */ }
+                }
                 if (manual)
                 {
                     ReportUpdateStatus(
@@ -3795,10 +5094,16 @@ namespace Twui
         {
             try
             {
+                if (items == null) return;
                 var manager =
                     _web.CoreWebView2.CookieManager;
+                int seenCookies = 0;
                 foreach (var item in items)
                 {
+                    if (++seenCookies > 1000)
+                    {
+                        break;
+                    }
                     try
                     {
                         var name = item.ContainsKey(
@@ -3819,10 +5124,47 @@ namespace Twui
                         {
                             continue;
                         }
+                        // Backups hold x.com session
+                        // cookies only; a crafted
+                        // backup must not plant
+                        // cookies for other sites.
+                        string bareDomain = domain
+                            .TrimStart('.')
+                            .ToLowerInvariant();
+                        if (bareDomain != "x.com" &&
+                            !bareDomain.EndsWith(
+                                ".x.com") &&
+                            bareDomain !=
+                                "twitter.com" &&
+                            !bareDomain.EndsWith(
+                                ".twitter.com"))
+                        {
+                            continue;
+                        }
+                        if (name.Length == 0 ||
+                            name.Length > 256 ||
+                            name.IndexOfAny(
+                                new[] { '=', ';', ' ',
+                                    '\r', '\n', '\t' })
+                                >= 0 ||
+                            !IsValidCookieValue(value))
+                        {
+                            continue;
+                        }
                         var path = item.ContainsKey(
                             "path")
                             ? item["path"] as string
                             : null;
+                        if (path != null &&
+                            (!path.StartsWith("/") ||
+                                path.Length > 1024 ||
+                                path.IndexOfAny(
+                                    new[] { ';', ' ',
+                                        '\r', '\n' })
+                                    >= 0))
+                        {
+                            path = "/";
+                        }
                         var cookie = manager
                             .CreateCookie(name, value,
                                 domain,
@@ -3887,6 +5229,10 @@ namespace Twui
 
         private async void OpenPreferences()
         {
+          // async void: nothing may escape
+          // (the inner catch shows the dialog).
+          try
+          {
             // The settings button toggles: with
             // the window-style preferences open, a
             // second press closes them (in the
@@ -4067,19 +5413,21 @@ namespace Twui
                                 {
                                     try
                                     {
-                                        var gearBmp =
+                                        using (var gearBmp =
                                             SettingsForm
                                             .GearBitmap(
                                                 Theme
-                                                .Accent);
-                                        ((RoundButton)
-                                            _settingsBtn)
-                                            .GlyphImage =
-                                            new Bitmap(
-                                                gearBmp,
-                                                new Size(
-                                                    18,
-                                                    18));
+                                                .Accent))
+                                        {
+                                            ((RoundButton)
+                                                _settingsBtn)
+                                                .GlyphImage =
+                                                new Bitmap(
+                                                    gearBmp,
+                                                    new Size(
+                                                        18,
+                                                        18));
+                                        }
                                         _settingsBtn
                                             .Invalidate();
                                     }
@@ -4094,19 +5442,21 @@ namespace Twui
                                 {
                                     try
                                     {
-                                        var folderBmp =
+                                        using (var folderBmp =
                                             BookmarkStore
                                             .FolderBitmap(
                                                 Theme
-                                                .Accent);
-                                        ((RoundButton)
-                                            _bookmarksBtn)
-                                            .GlyphImage =
-                                            new Bitmap(
-                                                folderBmp,
-                                                new Size(
-                                                    18,
-                                                    18));
+                                                .Accent))
+                                        {
+                                            ((RoundButton)
+                                                _bookmarksBtn)
+                                                .GlyphImage =
+                                                new Bitmap(
+                                                    folderBmp,
+                                                    new Size(
+                                                        18,
+                                                        18));
+                                        }
                                         _bookmarksBtn
                                             .Invalidate();
                                     }
@@ -4200,6 +5550,12 @@ namespace Twui
                     "twui", MessageBoxButtons.OK,
                     MessageBoxIcon.Error);
             }
+          }
+          catch (Exception ex)
+          {
+            Log("native: preferences failed: " +
+                ex.Message);
+          }
         }
 
         // The dim backdrop behind the overlay-style
@@ -4420,11 +5776,15 @@ namespace Twui
                 string raw = await _web.ExecuteScriptAsync(
                     "localStorage.getItem('twuiCptConfig')");
                 if (string.IsNullOrEmpty(raw) ||
-                    raw == "null")
+                    raw == "null" ||
+                    raw.Length > 4 * 1024 * 1024)
                 {
                     return empty;
                 }
-                var ser = new JavaScriptSerializer();
+                var ser = new JavaScriptSerializer
+                {
+                    MaxJsonLength = 4 * 1024 * 1024,
+                };
                 string json = ser.Deserialize<string>(raw);
                 if (string.IsNullOrEmpty(json))
                 {
@@ -4458,13 +5818,25 @@ namespace Twui
                     }
                 }
             }
+            if (stream == null)
+            {
+                return new Dictionary<string, object>();
+            }
             using (var s = stream)
             using (var r = new StreamReader(
                        s, Encoding.UTF8))
             {
-                return new JavaScriptSerializer()
-                    .Deserialize<Dictionary<string, object>>(
-                        r.ReadToEnd());
+                string text = r.ReadToEnd();
+                if (text.Length > 4 * 1024 * 1024)
+                {
+                    return new Dictionary<
+                        string, object>();
+                }
+                return new JavaScriptSerializer
+                {
+                    MaxJsonLength = 4 * 1024 * 1024,
+                }.Deserialize<Dictionary<string, object>>(
+                        text);
             }
         }
 
@@ -4473,61 +5845,111 @@ namespace Twui
         // --------------------------------------------------
         private async void RevealSoon()
         {
-            if (_revealed) return;
-            _revealed = true;
-            // Give CPT a moment to apply itself before the
-            // page becomes visible.
-            await Task.Delay(900);
-            _web.Visible = true;
-            HideLoading();
-            Log("native: revealed");
-            // One silent update check per launch; it
-            // only speaks up when a newer release
-            // exists. (RevealSoon runs once.) Can be
-            // turned off on the General page of the
-            // preferences window.
-            if (_appSettings.CheckUpdatesOnStartup)
+            // async void: nothing may escape,
+            // and a disposed form or a failed
+            // initialization must not be
+            // "revealed".
+            try
             {
-                _ = CheckForUpdateAsync(false);
-            }
-            // Prebuild the settings dialog in the
-            // background of the UI thread so opening it
-            // later is instant (building 119 rows on
-            // demand made the app briefly unresponsive).
-            BeginInvoke((Action)(() =>
-            {
-                try
+                if (_revealed || _initFailed)
                 {
-                    if (_settingsForm == null)
+                    return;
+                }
+                _revealed = true;
+                // Give CPT a moment to apply itself before the
+                // page becomes visible.
+                await Task.Delay(900);
+                if (IsDisposed || _initFailed)
+                {
+                    return;
+                }
+                _web.Visible = true;
+                HideLoading();
+                Log("native: revealed");
+                // One silent update check per launch; it
+                // only speaks up when a newer release
+                // exists. (RevealSoon runs once.) Can be
+                // turned off on the General page of the
+                // preferences window.
+                if (_appSettings.CheckUpdatesOnStartup)
+                {
+                    _ = CheckForUpdateAsync(false);
+                }
+                // Prebuild the settings dialog in the
+                // background of the UI thread so opening it
+                // later is instant (building 119 rows on
+                // demand made the app briefly unresponsive).
+                if (!IsDisposed && IsHandleCreated)
+                {
+                    BeginInvoke((Action)(() =>
                     {
-                        _settingsForm =
-                            new SettingsForm(LoadMetaRoot());
-                        Log("native: settings prebuilt");
-                    }
+                        try
+                        {
+                            if (_settingsForm == null)
+                            {
+                                _settingsForm =
+                                    new SettingsForm(LoadMetaRoot());
+                                Log("native: settings prebuilt");
+                            }
+                        }
+                        catch (Exception ex)
+                        {
+                            Log("native: settings prebuild " +
+                                "failed: " + ex.Message);
+                        }
+                    }));
                 }
-                catch (Exception ex)
-                {
-                    Log("native: settings prebuild " +
-                        "failed: " + ex.Message);
-                }
-            }));
+            }
+            catch (Exception ex)
+            {
+                Log("native: reveal failed: " +
+                    ex.Message);
+            }
         }
 
         private async void RevealFallback()
         {
-            await Task.Delay(8000);
-            if (!_revealed)
+            try
             {
-                _revealed = true;
-                _web.Visible = true;
-                HideLoading();
-                Log("native: revealed (fallback)");
+                await Task.Delay(8000);
+                if (!_revealed && !_initFailed &&
+                    !IsDisposed)
+                {
+                    _revealed = true;
+                    _web.Visible = true;
+                    HideLoading();
+                    Log("native: revealed (fallback)");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("native: reveal fallback " +
+                    "failed: " + ex.Message);
             }
         }
 
         // --------------------------------------------------
         // session seeding from the old TUI login
         // --------------------------------------------------
+        private static bool IsValidCookieValue(
+            string value)
+        {
+            if (string.IsNullOrEmpty(value) ||
+                value.Length > 4096)
+            {
+                return false;
+            }
+            foreach (char c in value)
+            {
+                if (c <= ' ' || c == ';' ||
+                    c == ',' || c == '"')
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+
         private async Task SeedCookiesAsync(CoreWebView2 core)
         {
             try
@@ -4541,12 +5963,33 @@ namespace Twui
                     return;
                 }
                 string path = FindCookiesJson();
-                if (path == null) return;
-                var json = new JavaScriptSerializer()
-                    .Deserialize<Dictionary<string, object>>(
+                if (path == null ||
+                    new FileInfo(path).Length >
+                        1024 * 1024)
+                {
+                    return;
+                }
+                var json = new JavaScriptSerializer
+                {
+                    MaxJsonLength = 1024 * 1024,
+                    RecursionLimit = 32,
+                }.Deserialize<Dictionary<string, object>>(
                         File.ReadAllText(path, Encoding.UTF8));
-                string auth = Convert.ToString(json["auth_token"]);
-                string ct0 = Convert.ToString(json["ct0"]);
+                if (json == null) return;
+                object authObj, ct0Obj;
+                string auth = json.TryGetValue(
+                        "auth_token", out authObj)
+                    ? authObj as string : null;
+                string ct0 = json.TryGetValue(
+                        "ct0", out ct0Obj)
+                    ? ct0Obj as string : null;
+                if (!IsValidCookieValue(auth) ||
+                    !IsValidCookieValue(ct0))
+                {
+                    Log("native: cookie seed " +
+                        "rejected (bad values)");
+                    return;
+                }
                 var c1 = mgr.CreateCookie(
                     "auth_token", auth, ".x.com", "/");
                 c1.IsSecure = true;
@@ -4605,7 +6048,7 @@ namespace Twui
                 bodyName = "clean (fallback)";
             }
             Log("native: inject body = " + bodyName);
-            string extra = ReadAsset("extra.js").Replace("__TWUI_FONT__", _appSettings.FontFamily.Replace("\"", "")).Replace("__TWUI_NAV__", _appSettings.NavSpacing.ToString());
+            string extra = ReadAsset("extra.js").Replace("__TWUI_FONT__", EscapeJsSingleQuoted(_appSettings.FontFamily)).Replace("__TWUI_NAV__", _appSettings.NavSpacing.ToString());
 
             var sb = new StringBuilder();
             sb.Append("(function () {\n");
@@ -4682,9 +6125,19 @@ namespace Twui
         {
             var asm = Assembly.GetExecutingAssembly();
             using (var s = asm.GetManifestResourceStream(name))
-            using (var r = new StreamReader(s, Encoding.UTF8))
             {
-                return r.ReadToEnd();
+                if (s == null ||
+                    s.Length > 16 * 1024 * 1024)
+                {
+                    throw new InvalidDataException(
+                        "asset missing or too large: " +
+                        name);
+                }
+                using (var r = new StreamReader(
+                           s, Encoding.UTF8))
+                {
+                    return r.ReadToEnd();
+                }
             }
         }
 
@@ -4703,13 +6156,23 @@ namespace Twui
             {
                 string path = Path.Combine(
                     folder, "cpt-settings.json");
-                if (!File.Exists(path)) continue;
+                if (!File.Exists(path) ||
+                    new FileInfo(path).Length >
+                        4 * 1024 * 1024)
+                {
+                    continue;
+                }
                 try
                 {
-                    var ser = new JavaScriptSerializer();
+                    var ser = new JavaScriptSerializer
+                    {
+                        MaxJsonLength =
+                            4 * 1024 * 1024,
+                    };
                     var data = ser.Deserialize<
                         Dictionary<string, object>>(
                         File.ReadAllText(path, Encoding.UTF8));
+                    if (data == null) continue;
                     object settingsObj;
                     if (!data.TryGetValue(
                             "settings", out settingsObj))
@@ -4777,9 +6240,30 @@ namespace Twui
             string folder = Path.Combine(_stateDir, "cpt");
             string path = Path.Combine(
                 folder, "script-" + CptVersion + ".js");
-            if (File.Exists(path))
+            const long maxScriptBytes =
+                16L * 1024 * 1024;
+            try
             {
-                return File.ReadAllText(path, Encoding.UTF8);
+                if (File.Exists(path))
+                {
+                    long len =
+                        new FileInfo(path).Length;
+                    if (len > 0 &&
+                        len <= maxScriptBytes)
+                    {
+                        return File.ReadAllText(
+                            path, Encoding.UTF8);
+                    }
+                    Log("native: cpt cache rejected " +
+                        "(size " + len + ")");
+                    return null;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log("native: cpt cache failed: " +
+                    ex.Message);
+                return null;
             }
             try
             {
@@ -4789,25 +6273,56 @@ namespace Twui
                 {
                     http.DefaultRequestHeaders.UserAgent
                         .ParseAdd("twui");
-                    byte[] zip = await http.GetByteArrayAsync(
-                        CptUrl);
+                    http.Timeout =
+                        TimeSpan.FromSeconds(60);
+                    byte[] zip;
+                    using (var resp = await http
+                        .GetAsync(CptUrl,
+                            HttpCompletionOption
+                                .ResponseHeadersRead))
+                    {
+                        resp
+                            .EnsureSuccessStatusCode();
+                        zip = await
+                            ReadBytesLimitedAsync(
+                                resp.Content,
+                                32L * 1024 * 1024);
+                    }
                     using (var ms = new MemoryStream(zip))
                     using (var archive = new ZipArchive(
                                ms, ZipArchiveMode.Read))
                     {
                         var entry = archive.GetEntry("script.js");
-                        if (entry == null) return null;
-                        using (var reader = new StreamReader(
-                                   entry.Open(), Encoding.UTF8))
+                        if (entry == null ||
+                            entry.Length == 0 ||
+                            entry.Length >
+                                maxScriptBytes)
                         {
-                            string js = reader.ReadToEnd();
-                            Directory.CreateDirectory(folder);
-                            File.WriteAllText(
-                                path, js, Encoding.UTF8);
-                            Log("native: cpt downloaded (" +
-                                js.Length + " chars)");
-                            return js;
+                            return null;
                         }
+                        string js;
+                        using (var entryStream =
+                                   entry.Open())
+                        using (var jsStream =
+                                   new MemoryStream())
+                        {
+                            await CopyLimitedAsync(
+                                entryStream, jsStream,
+                                maxScriptBytes);
+                            js = Encoding.UTF8
+                                .GetString(
+                                    jsStream.ToArray());
+                        }
+                        if (string.IsNullOrEmpty(js))
+                        {
+                            return null;
+                        }
+                        Directory.CreateDirectory(folder);
+                        File.WriteAllText(
+                            path, js, Encoding.UTF8);
+                        Log("native: cpt downloaded (" +
+                            js.Length + " chars)");
+                        return js;
                     }
                 }
             }
@@ -4844,10 +6359,19 @@ namespace Twui
             if (!Uri.TryCreate(e.Uri, UriKind.Absolute,
                                out uri))
             {
+                e.Cancel = true;
                 return;
             }
             if (uri.Scheme != "http" && uri.Scheme != "https")
             {
+                // Only about:blank may navigate
+                // in-app; file:, data:, custom
+                // protocol handlers etc. are
+                // refused outright.
+                if (uri.AbsoluteUri != "about:blank")
+                {
+                    e.Cancel = true;
+                }
                 return;
             }
             if (!IsXHost(uri.Host))
@@ -4861,8 +6385,28 @@ namespace Twui
         {
             try
             {
+                // Shell-executing an arbitrary URI
+                // from the page would invoke
+                // whatever protocol handler it
+                // names (file:, ms-*:, ...). Only
+                // plain web links go out.
+                Uri uri;
+                if (!Uri.TryCreate(url,
+                        UriKind.Absolute, out uri) ||
+                    (uri.Scheme != Uri.UriSchemeHttp &&
+                        uri.Scheme !=
+                            Uri.UriSchemeHttps) ||
+                    string.IsNullOrEmpty(uri.Host) ||
+                    !string.IsNullOrEmpty(uri.UserInfo))
+                {
+                    Log("native: external open " +
+                        "rejected: " + url);
+                    return;
+                }
                 System.Diagnostics.Process.Start(
-                    new System.Diagnostics.ProcessStartInfo(url)
+                    new System.Diagnostics
+                        .ProcessStartInfo(
+                            uri.AbsoluteUri)
                     {
                         UseShellExecute = true
                     });
@@ -5048,7 +6592,48 @@ namespace Twui
 
     internal class RoundButton : Button
     {
-        public Image GlyphImage;
+        private Image _glyphImage;
+
+        // The button owns the glyph: replacing
+        // it disposes the previous bitmap, and
+        // disposing the button disposes the
+        // current one. (Accent changes used to
+        // leak a bitmap pair every time.)
+        public Image GlyphImage
+        {
+            get { return _glyphImage; }
+            set
+            {
+                if (object.ReferenceEquals(
+                        _glyphImage, value))
+                {
+                    return;
+                }
+                var old = _glyphImage;
+                _glyphImage = value;
+                if (old != null)
+                {
+                    old.Dispose();
+                }
+                try { Invalidate(); }
+                catch { /* not created yet */ }
+            }
+        }
+
+        protected override void Dispose(
+            bool disposing)
+        {
+            if (disposing)
+            {
+                if (_glyphImage != null)
+                {
+                    _glyphImage.Dispose();
+                    _glyphImage = null;
+                }
+            }
+            base.Dispose(disposing);
+        }
+
         protected bool _hover;
 
         protected override void OnMouseEnter(

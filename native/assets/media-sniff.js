@@ -47,9 +47,17 @@
         var ext = dot >= 0
           ? path.substring(dot).toLowerCase()
           : '.jpg';
+        // Replace an existing name= size
+        // instead of appending a second one
+        // (the first parameter would win and
+        // the download would stay small).
+        var orig = /[?&]name=/.test(url)
+          ? url.replace(/([?&]name=)[^&]*/,
+              '$1orig')
+          : url + (url.indexOf('?') >= 0
+              ? '&name=orig' : '?name=orig');
         return {
-          url: url + (url.indexOf('?') >= 0
-            ? '&name=orig' : '?name=orig'),
+          url: orig,
           ext: ext,
           video: false
         };
@@ -85,7 +93,13 @@
     var tweets = {};
     var budget = 3000000;
     var visited = 0;
-    var keySet = {};
+    // Key diagnostics are one-shot (first
+    // large response / first few extracts);
+    // collecting them on every response
+    // taxed every API payload for nothing.
+    var wantKeys = !window.__twuiKeyDump;
+    var wantCounts = extractSeen < 5;
+    var keySet = wantKeys ? {} : null;
     var keyCounts = {
       legacy: 0, media_url_https: 0, video_info: 0
     };
@@ -117,21 +131,34 @@
             if (item) items.push(item);
           }
           if (items.length) {
-            tweets[legacy.id_str] = {
-              author: legacy.user_id_str || null,
-              items: items
-            };
+            // The same tweet can appear twice
+            // in one payload (timeline entry +
+            // quoted/retweet copy) with a
+            // truncated media list; never let
+            // the shorter copy overwrite the
+            // fuller one.
+            var prev = tweets[legacy.id_str];
+            if (!prev ||
+                items.length >= prev.items.length) {
+              tweets[legacy.id_str] = {
+                author: legacy.user_id_str ||
+                  (prev && prev.author) || null,
+                items: items
+              };
+            }
           }
         }
       }
       for (var key in node) {
-        keySet[key] = 1;
-        if (key === 'legacy') {
-          keyCounts.legacy++;
-        } else if (key === 'media_url_https') {
-          keyCounts.media_url_https++;
-        } else if (key === 'video_info') {
-          keyCounts.video_info++;
+        if (keySet) keySet[key] = 1;
+        if (wantCounts) {
+          if (key === 'legacy') {
+            keyCounts.legacy++;
+          } else if (key === 'media_url_https') {
+            keyCounts.media_url_https++;
+          } else if (key === 'video_info') {
+            keyCounts.video_info++;
+          }
         }
         if (Object.prototype.hasOwnProperty.call(
             node, key)) {
@@ -183,12 +210,25 @@
           .then(function (resp) {
             try {
               var req = args[0];
-              var url = (req && req.url) || req;
+              var url = (req && req.url) ||
+                (req ? String(req) : '');
               if (isApi(url)) {
                 noteApi(url);
-                resp.clone().json()
-                  .then(extract)
-                  .catch(function () {});
+                // Cloning + JSON-parsing every
+                // API body (media, text, errors)
+                // doubles its memory; only JSON
+                // responses can carry media maps.
+                var ct = '';
+                try {
+                  ct = resp.headers.get(
+                    'content-type') || '';
+                } catch (e2) {}
+                if (!ct ||
+                    ct.indexOf('json') >= 0) {
+                  resp.clone().json()
+                    .then(extract)
+                    .catch(function () {});
+                }
               }
             } catch (e) {}
             return resp;
@@ -205,20 +245,41 @@
       };
     XMLHttpRequest.prototype.send = function () {
       var xhr = this;
-      if (isApi(xhr.__twuiUrl)) {
+      // One listener per XHR object, installed
+      // once: page code reuses XHR objects, and
+      // a fresh 'load' listener per send()
+      // accumulated forever, re-extracting the
+      // same response once per past send.
+      // __twuiPending marks whether the CURRENT
+      // request is an API call worth sniffing;
+      // it is reset by every send(), so a
+      // reused object never sniffs a later
+      // non-API response (or misses an API one
+      // after a non-API one). Assigning
+      // xhr.onload instead would overwrite the
+      // page's own handler, so don't.
+      xhr.__twuiPending = isApi(xhr.__twuiUrl);
+      if (xhr.__twuiPending) {
         noteApi(xhr.__twuiUrl);
-        xhr.addEventListener('load', function () {
-          try {
-            if (xhr.responseType === '' ||
-                xhr.responseType === 'text') {
-              extract(JSON.parse(xhr.responseText));
-            } else if (
-                xhr.responseType === 'json' &&
-                xhr.response) {
-              extract(xhr.response);
-            }
-          } catch (e) {}
-        });
+        if (!xhr.__twuiListening) {
+          xhr.__twuiListening = true;
+          xhr.addEventListener('load',
+            function () {
+              if (!xhr.__twuiPending) return;
+              xhr.__twuiPending = false;
+              try {
+                if (xhr.responseType === '' ||
+                    xhr.responseType === 'text') {
+                  extract(JSON.parse(
+                    xhr.responseText));
+                } else if (
+                    xhr.responseType === 'json' &&
+                    xhr.response) {
+                  extract(xhr.response);
+                }
+              } catch (e) {}
+            });
+        }
       }
       return origSend.apply(this, arguments);
     };

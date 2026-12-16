@@ -544,9 +544,16 @@ namespace Twui
             return path;
         }
 
+        // Weak keys: a plain static Dictionary held
+        // every control (and its region) alive for
+        // the life of the process.
         private static readonly
-            Dictionary<Control, string> RegionCache =
-                new Dictionary<Control, string>();
+            System.Runtime.CompilerServices
+                .ConditionalWeakTable<Control, string>
+            RegionCache =
+                new System.Runtime.CompilerServices
+                    .ConditionalWeakTable<
+                        Control, string>();
 
         private static void SetRegion(
             Control c, int tl, int tr, int br, int bl)
@@ -564,12 +571,15 @@ namespace Twui
             {
                 return;
             }
-            RegionCache[c] = key;
-            var path = RoundedPath(
+            RegionCache.Remove(c);
+            RegionCache.Add(c, key);
+            Region region;
+            using (var path = RoundedPath(
                 new Rectangle(0, 0, c.Width, c.Height),
-                tl, tr, br, bl);
-            var region = new Region(path);
-            path.Dispose();
+                tl, tr, br, bl))
+            {
+                region = new Region(path);
+            }
             var old = c.Region;
             c.Region = region;
             if (old != null) old.Dispose();
@@ -1306,27 +1316,41 @@ namespace Twui
         {
             _config = config ??
                       new Dictionary<string, object>();
+            bool prevSuppress = _suppressApply;
             _suppressApply = true;
-            if (_search.Text.Length > 0)
+            try
             {
-                _search.Text = "";
-            }
-            _filterTimer.Stop();
-            var stored = StoredSettings();
-            _enabledBox.Checked = CurrentEnabled();
-            foreach (var row in _rows)
-            {
-                object current;
-                if (!stored.TryGetValue(row.Key, out current))
+                if (_search.Text.Length > 0)
                 {
-                    // Fall back to the CPT default captured
-                    // in the row's Tag at build time.
-                    current = row.Panel.Tag;
+                    _search.Text = "";
                 }
-                row.Current = current;
-                PushValue(row, current);
+                _filterTimer.Stop();
+                var stored = StoredSettings();
+                _enabledBox.Checked = CurrentEnabled();
+                foreach (var row in _rows)
+                {
+                    object current;
+                    if (!stored.TryGetValue(
+                            row.Key, out current))
+                    {
+                        // Fall back to the CPT default
+                        // captured in the row's Tag at
+                        // build time.
+                        current = row.Panel.Tag;
+                    }
+                    row.Current = current;
+                    PushValue(row, current);
+                }
             }
-            _suppressApply = false;
+            finally
+            {
+                // Restore (not just clear): an
+                // exception above must not leave
+                // live-apply suppressed forever,
+                // and a nested call must not clear
+                // an outer call's suppression.
+                _suppressApply = prevSuppress;
+            }
             LayoutAll();
             _wheelTarget = -1;
             _wheelTimer.Stop();
@@ -1360,44 +1384,51 @@ namespace Twui
                     ? settingsObj as
                         Dictionary<string, object>
                     : null;
+            bool prevSuppress = _suppressApply;
             _suppressApply = true;
-            _importedExtras.Clear();
-            if (settings != null)
+            try
             {
-                var known = new HashSet<string>();
-                foreach (var row in _rows)
+                _importedExtras.Clear();
+                if (settings != null)
                 {
-                    known.Add(row.Key);
-                }
-                foreach (var kv in settings)
-                {
-                    if (known.Contains(kv.Key))
+                    var known = new HashSet<string>();
+                    foreach (var row in _rows)
                     {
-                        foreach (var row in _rows)
+                        known.Add(row.Key);
+                    }
+                    foreach (var kv in settings)
+                    {
+                        if (known.Contains(kv.Key))
                         {
-                            if (row.Key == kv.Key)
+                            foreach (var row in _rows)
                             {
-                                PushValue(
-                                    row, kv.Value);
+                                if (row.Key == kv.Key)
+                                {
+                                    PushValue(
+                                        row, kv.Value);
+                                }
                             }
                         }
-                    }
-                    else
-                    {
-                        _importedExtras[kv.Key] =
-                            kv.Value;
+                        else
+                        {
+                            _importedExtras[kv.Key] =
+                                kv.Value;
+                        }
                     }
                 }
+                object enabledObj;
+                if (config.TryGetValue("enabled",
+                        out enabledObj) &&
+                    enabledObj is bool)
+                {
+                    _enabledBox.Checked =
+                        (bool)enabledObj;
+                }
             }
-            object enabledObj;
-            if (config.TryGetValue("enabled",
-                    out enabledObj) &&
-                enabledObj is bool)
+            finally
             {
-                _enabledBox.Checked =
-                    (bool)enabledObj;
+                _suppressApply = prevSuppress;
             }
-            _suppressApply = false;
             RefreshAmountLabel();
             LayoutAll();
             ApplyAllDiffs();
@@ -1444,13 +1475,30 @@ namespace Twui
 
         private Dictionary<string, object> StoredSettings()
         {
-            object s;
-            if (_config.TryGetValue("settings", out s))
+            if (_config == null)
             {
-                return s as Dictionary<string, object> ??
-                       new Dictionary<string, object>();
+                _config =
+                    new Dictionary<string, object>();
             }
-            return new Dictionary<string, object>();
+            object s;
+            var stored = _config.TryGetValue(
+                    "settings", out s)
+                ? s as Dictionary<string, object>
+                : null;
+            if (stored == null)
+            {
+                // Write the new dictionary back:
+                // callers mutate the result
+                // (StoredSettings()[key] = value),
+                // so returning a detached one
+                // silently dropped every edit
+                // when the config had no usable
+                // "settings" object yet.
+                stored =
+                    new Dictionary<string, object>();
+                _config["settings"] = stored;
+            }
+            return stored;
         }
 
         private bool CurrentEnabled()
@@ -1938,26 +1986,35 @@ namespace Twui
                 }
                 _importedExtras.Clear();
                 int applied = 0;
+                bool prevSuppress = _suppressApply;
                 _suppressApply = true;
-                foreach (var kv in settings)
+                try
                 {
-                    if (known.Contains(kv.Key))
+                    foreach (var kv in settings)
                     {
-                        foreach (var row in _rows)
+                        if (known.Contains(kv.Key))
                         {
-                            if (row.Key == kv.Key)
+                            foreach (var row in _rows)
                             {
-                                PushValue(row, kv.Value);
-                                applied++;
+                                if (row.Key == kv.Key)
+                                {
+                                    PushValue(
+                                        row, kv.Value);
+                                    applied++;
+                                }
                             }
                         }
-                    }
-                    else
-                    {
-                        _importedExtras[kv.Key] = kv.Value;
+                        else
+                        {
+                            _importedExtras[kv.Key] =
+                                kv.Value;
+                        }
                     }
                 }
-                _suppressApply = false;
+                finally
+                {
+                    _suppressApply = prevSuppress;
+                }
                 RefreshAmountLabel();
                 LayoutAll();
                 ApplyAllDiffs();

@@ -95,16 +95,21 @@
         'img[src*="pbs.twimg.com/media"]');
       if (!img) continue;
       var url = origUrl(img.src);
-      if (anchors[i] === clickedAnchor) {
-        index = items.length;
-      }
-      var dup = false;
+      var dup = -1;
       for (var j = 0; j < items.length; j++) {
-        if (items[j].url === url) dup = true;
+        if (items[j].url === url) dup = j;
       }
-      if (!dup) {
+      if (dup < 0) {
         items.push({ url: url,
           preview: img.src });
+        dup = items.length - 1;
+      }
+      // A duplicate anchor for the clicked
+      // photo points at the existing entry;
+      // recording items.length here (before
+      // the dup check) indexed past the end.
+      if (anchors[i] === clickedAnchor) {
+        index = dup;
       }
     }
     return { items: items, index: index };
@@ -161,6 +166,19 @@
   var tx = 0, ty = 0, ts = 1;
   var fitScale = 1;
   var rafId = 0;
+  var slideRafId = 0;
+  // Generation tokens: every async callback
+  // (image onload, slide frame, retry timer)
+  // captures the session/show it belongs to
+  // and must no-op if the viewer has since
+  // closed, reopened, or moved to another
+  // photo. Without this a slow preview load
+  // overwrote the photo the user had already
+  // navigated to (or threw on a null imgEl
+  // after close).
+  var session = 0;
+  var showSeq = 0;
+  var ignorePop = 0;
   var interacted = false;
   var sliding = false;
   var popped = false;
@@ -185,6 +203,7 @@
   var openScale = 1;
 
   function applyTransform() {
+    if (!overlay || !imgEl) return;
     if (openScale === 1) {
       imgEl.style.transform =
         'translate(' + x + 'px,' + y + 'px) ' +
@@ -204,6 +223,7 @@
 
   function animate() {
     rafId = 0;
+    if (!overlay || !imgEl) return;
     if (openAnim) {
       var p = (performance.now() -
         openAnim.start) / openAnim.dur;
@@ -234,6 +254,7 @@
   }
 
   function kick() {
+    if (!overlay) return;
     if (!rafId) {
       rafId = requestAnimationFrame(animate);
     }
@@ -304,9 +325,17 @@
 
   function show(i) {
     closeMenu();
+    if (slideRafId) {
+      cancelAnimationFrame(slideRafId);
+      slideRafId = 0;
+    }
+    sliding = false;
+    var sess = session;
+    var seq = ++showSeq;
     index = (i + items.length) % items.length;
     var item = items[index];
     interacted = false;
+    iw = 0; ih = 0;
     countEl.textContent = items.length > 1
       ? (index + 1) + ' / ' + items.length
       : '';
@@ -320,14 +349,27 @@
     // original when it arrives and refit
     // (unless the user already zoomed).
     var pre = new Image();
+    function current() {
+      return sess === session &&
+        seq === showSeq && overlay && imgEl &&
+        items[index] === item;
+    }
     pre.onload = function () {
+      if (!current()) return;
       iw = pre.naturalWidth;
       ih = pre.naturalHeight;
       imgEl.style.width = iw + 'px';
       imgEl.style.height = ih + 'px';
       imgEl.src = item.preview;
       openFit();
-      loadOrig(item);
+      loadOrig(item, sess, seq);
+      prefetchNeighbors();
+    };
+    pre.onerror = function () {
+      // Preview failed: go straight to the
+      // original instead of hanging blank.
+      if (!current()) return;
+      loadOrig(item, sess, seq);
       prefetchNeighbors();
     };
     pre.src = item.preview;
@@ -346,31 +388,35 @@
   // stuttered too). The preview and the
   // original display at the same size, so
   // the swap itself is invisible.
-  function loadOrig(item) {
+  function loadOrig(item, sess, seq) {
     var full = new Image();
+    function current() {
+      return sess === session &&
+        seq === showSeq && overlay && imgEl &&
+        items[index] === item;
+    }
     full.onload = function () {
-      if (!overlay || !imgEl) return;
-      if (items[index] !== item) return;
+      if (!current()) return;
       if (openAnim && !interacted) {
         var retry = setInterval(function () {
-          if (!overlay || !imgEl ||
-              items[index] !== item) {
+          if (!current()) {
             clearInterval(retry);
             return;
           }
           if (!openAnim || interacted) {
             clearInterval(retry);
-            swapOrig(item, full);
+            swapOrig(item, full, sess, seq);
           }
         }, 50);
         return;
       }
-      swapOrig(item, full);
+      swapOrig(item, full, sess, seq);
     };
     full.src = item.url;
   }
 
-  function swapOrig(item, full) {
+  function swapOrig(item, full, sess, seq) {
+    if (sess !== session || seq !== showSeq) return;
     if (!overlay || !imgEl) return;
     if (items[index] !== item) return;
     var oldW = iw, oldH = ih;
@@ -433,6 +479,8 @@
       (newIndex + items.length) % items.length;
     if (target === index) return;
     sliding = true;
+    var sess = session;
+    var seq = ++showSeq;
     closeMenu();
     openAnim = null;
     openScale = 1;
@@ -462,11 +510,16 @@
     // this load is usually a cache hit and
     // the slide starts at once.
     var full = new Image();
+    function current() {
+      return sess === session &&
+        seq === showSeq && overlay &&
+        imgEl === oldImg;
+    }
     full.onload = function () {
-      if (!overlay || imgEl !== oldImg) {
-        sliding = false;
-        return;
-      }
+      // Stale (closed / reopened / superseded):
+      // touch nothing — `sliding` now belongs
+      // to the newer session.
+      if (!current()) return;
       var w = full.naturalWidth;
       var h = full.naturalHeight;
       var rNew = fitRect(w, h);
@@ -481,6 +534,8 @@
       var start = performance.now();
       var dur = 320;
       function frame(now) {
+        slideRafId = 0;
+        if (!current()) return;
         var p = (now - start) / dur;
         if (p > 1) p = 1;
         var e = 1 - Math.pow(1 - p, 3);
@@ -497,7 +552,8 @@
           y: rNew.y
         });
         if (p < 1) {
-          requestAnimationFrame(frame);
+          slideRafId =
+            requestAnimationFrame(frame);
           return;
         }
         oldImg.remove();
@@ -511,11 +567,12 @@
         sliding = false;
         prefetchNeighbors();
       }
-      requestAnimationFrame(frame);
+      slideRafId = requestAnimationFrame(frame);
     };
     full.onerror = function () {
+      if (!current()) return;
       sliding = false;
-      if (overlay) show(index);
+      show(index);
     };
     full.src = item.url;
   }
@@ -535,8 +592,10 @@
   }
 
   function open(list, startIndex) {
+    if (overlay) return;
     items = list;
     if (!items.length) return;
+    session++;
     overlay = document.createElement('div');
     overlay.className = 'twui-viewer';
     imgEl = document.createElement('img');
@@ -639,12 +698,15 @@
     // — see below).
     overlay.addEventListener('mousedown',
       function (e) {
+        if (e.button === 1) { e.preventDefault(); fit(); }
         if (e.button === 4) {
           e.preventDefault();
           close();
         }
       }, true);
     document.body.appendChild(overlay);
+    document.addEventListener('keydown',
+      onKey, true);
     // Park a history entry so the mouse
     // back button (and browser back) closes
     // the viewer instead of navigating. The
@@ -666,6 +728,14 @@
   }
 
   function onPopState() {
+    // The pop from close()'s own history.back()
+    // is delivered asynchronously; if the
+    // viewer was reopened in between, it must
+    // not close the new session.
+    if (ignorePop > 0) {
+      ignorePop--;
+      return;
+    }
     if (!overlay) return;
     popped = true;
     close();
@@ -673,8 +743,17 @@
 
   function close() {
     if (!overlay) return;
+    session++;
+    showSeq++;
     if (rafId) cancelAnimationFrame(rafId);
     rafId = 0;
+    if (slideRafId) {
+      cancelAnimationFrame(slideRafId);
+    }
+    slideRafId = 0;
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = 0;
+    drag = null;
     openAnim = null;
     openScale = 1;
     sliding = false;
@@ -695,15 +774,18 @@
       try {
         if (history.state &&
             history.state.twuiViewer) {
+          ignorePop++;
           history.back();
         }
-      } catch (err) {}
+      } catch (err) { ignorePop = 0; }
     }
     popped = false;
   }
 
   function onWheel(e) {
     if (sliding) return;
+    // Wheel over the menu/buttons is not a zoom.
+    if (e.target !== overlay) return;
     e.preventDefault();
     closeMenu();
     interacted = true;
@@ -724,6 +806,12 @@
     kick();
   }
 
+  function pointInImage(cx, cy) {
+    if (!iw || !ih) return false;
+    return cx >= x && cx <= x + iw * s &&
+      cy >= y && cy <= y + ih * s;
+  }
+
   var drag = null;
   function onPointerDown(e) {
     if (sliding) return;
@@ -734,14 +822,20 @@
     if (e.button !== 0) return;
     drag = {
       startX: e.clientX, startY: e.clientY,
-      baseX: tx, baseY: ty, moved: false
+      baseX: tx, baseY: ty, moved: false,
+      insideImage: pointInImage(
+        e.clientX, e.clientY)
     };
     overlay.classList.add('dragging');
-    overlay.setPointerCapture(e.pointerId);
+    try {
+      overlay.setPointerCapture(e.pointerId);
+    } catch (err) {}
     overlay.addEventListener('pointermove',
       onPointerMove);
     overlay.addEventListener('pointerup',
       onPointerUp, { once: true });
+    overlay.addEventListener('pointercancel',
+      onPointerCancel, { once: true });
   }
 
   function onPointerMove(e) {
@@ -761,11 +855,28 @@
     applyTransform();
   }
 
+  function onPointerCancel() {
+    // Without this a cancelled pointer (touch
+    // interrupted, capture lost) left `drag`
+    // and the dragging class stuck on.
+    if (overlay) {
+      overlay.classList.remove('dragging');
+      overlay.removeEventListener(
+        'pointermove', onPointerMove);
+      overlay.removeEventListener(
+        'pointerup', onPointerUp);
+    }
+    drag = null;
+  }
+
   function onPointerUp(e) {
     overlay.classList.remove('dragging');
     overlay.removeEventListener(
       'pointermove', onPointerMove);
+    overlay.removeEventListener(
+      'pointercancel', onPointerCancel);
     var wasDrag = drag && drag.moved;
+    var startedOnImage = drag && drag.insideImage;
     drag = null;
     // With the menu open, a click anywhere
     // else just dismisses it.
@@ -778,10 +889,18 @@
     }
     // A plain click on the backdrop (not a
     // drag, not on the image) closes. The
-    // click event trailing this pointerup
-    // would land on whatever is underneath,
-    // so it is swallowed exactly once.
-    if (!wasDrag && e.target === overlay) {
+    // image itself has pointer-events:none,
+    // so e.target is the overlay even over
+    // the photo — the geometric test is what
+    // keeps a click (and the first half of a
+    // double-click zoom) on the photo from
+    // closing the viewer. The click event
+    // trailing this pointerup would land on
+    // whatever is underneath, so it is
+    // swallowed exactly once.
+    if (!wasDrag && !startedOnImage &&
+        !pointInImage(e.clientX, e.clientY) &&
+        e.target === overlay) {
       suppressNextClick = true;
       setTimeout(function () {
         suppressNextClick = false;
@@ -791,6 +910,11 @@
   }
 
   function onDblClick(e) {
+    if (sliding || menuOpen()) return;
+    if (e.target !== overlay ||
+        !pointInImage(e.clientX, e.clientY)) {
+      return;
+    }
     interacted = true;
     if (ts > fitScale * 1.02) {
       fit(false);
@@ -826,10 +950,16 @@
     function (e) {
       if (suppressNextClick) {
         suppressNextClick = false;
-        e.preventDefault();
-        e.stopPropagation();
-        e.stopImmediatePropagation();
-        return;
+        if (overlay &&
+            overlay.contains(e.target)) {
+          // Reopened already: this click
+          // belongs to the new viewer.
+        } else {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation();
+          return;
+        }
       }
       if (overlay) {
         // Nothing under the viewer may be
@@ -881,8 +1011,6 @@
         e.stopPropagation();
         e.stopImmediatePropagation();
         open(got.items, got.index);
-        document.addEventListener('keydown',
-          onKey, true);
       } catch (err) {}
     }, true);
 
